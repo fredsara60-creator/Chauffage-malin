@@ -55,7 +55,6 @@ async def async_setup_entry(
             model="Pièce observée",
             sw_version=VERSION,
             entry_type=DeviceEntryType.SERVICE,
-            via_device=(DOMAIN, entry.entry_id),
         )
         entities.extend(
             RoomSensor(manager, entry.entry_id, climate_id, room_device, desc)
@@ -71,9 +70,11 @@ class RoomDesc:
     name: str
     icon: str
     unit: str | None
-    value: Callable[[RoomLearner], Any]
-    attrs: Callable[[RoomLearner], dict[str, Any]]
+    value: Callable[[RoomLearner, ChauffageMalinManager, str], Any]
+    attrs: Callable[[RoomLearner, ChauffageMalinManager, str], dict[str, Any]]
     device_class: SensorDeviceClass | None = None
+    state_class: SensorStateClass | None = SensorStateClass.MEASUREMENT
+    precision: int | None = 2
 
 
 ROOM_SENSORS: tuple[RoomDesc, ...] = (
@@ -82,11 +83,15 @@ ROOM_SENSORS: tuple[RoomDesc, ...] = (
         name="Vitesse de chauffe",
         icon="mdi:thermometer-chevron-up",
         unit=UNIT_RATE,
-        value=lambda r: r.stats.heat_rate,
-        attrs=lambda r: {
+        value=lambda r, m, c: r.stats.heat_rate,
+        attrs=lambda r, m, c: {
             "minutes_pour_1_degre": r.minutes_per_degree,
             "ouverture_moyenne_vanne": r.stats.avg_open_heating,
             "echantillons": r.stats.heat_samples,
+            "minutes_par_degre_montee_confort": r.stats.reach_min_per_deg,
+            "montees_confort_mesurees": r.stats.reach_samples,
+            "conditions_actuelles": m.current_key,
+            "par_conditions": r.bins_summary(),
         },
     ),
     RoomDesc(
@@ -94,8 +99,8 @@ ROOM_SENSORS: tuple[RoomDesc, ...] = (
         name="Inertie après fermeture",
         icon="mdi:radiator",
         unit=UnitOfTemperature.CELSIUS,
-        value=lambda r: r.stats.overshoot,
-        attrs=lambda r: {
+        value=lambda r, m, c: r.stats.overshoot,
+        attrs=lambda r, m, c: {
             "delai_jusqu_au_pic_min": r.stats.time_to_peak_min,
             "pic_au_dessus_consigne": r.stats.overshoot_over_target,
             "echantillons": r.stats.overshoot_samples,
@@ -112,8 +117,29 @@ ROOM_SENSORS: tuple[RoomDesc, ...] = (
         name="Déperdition (10 °C d'écart)",
         icon="mdi:home-thermometer-outline",
         unit=UNIT_RATE,
-        value=lambda r: r.loss_per_hour(10.0),
-        attrs=lambda r: {"coefficient_k": r.stats.loss_k, "echantillons": r.stats.loss_samples},
+        value=lambda r, m, c: r.loss_per_hour(10.0),
+        attrs=lambda r, m, c: {"coefficient_k": r.stats.loss_k, "echantillons": r.stats.loss_samples},
+    ),
+    RoomDesc(
+        key="prochain_confort",
+        name="Prochain confort",
+        icon="mdi:calendar-clock",
+        unit=None,
+        device_class=SensorDeviceClass.TIMESTAMP,
+        state_class=None,
+        precision=None,
+        value=lambda r, m, c: (m.room_plan.get(c) or {}).get("next_comfort"),
+        attrs=lambda r, m, c: {
+            "consigne_confort": (m.room_plan.get(c) or {}).get("comfort_temp"),
+            "prechauffage_estime_min": (m.room_plan.get(c) or {}).get("preheat_min"),
+            "demarrage_ideal": (
+                (m.room_plan.get(c) or {}).get("ideal_start").isoformat()
+                if (m.room_plan.get(c) or {}).get("ideal_start")
+                else None
+            ),
+            "conditions_actuelles": m.current_key,
+            "note": "Estimation seulement (mode observation) : rien n'est piloté.",
+        },
     ),
 )
 
@@ -161,6 +187,8 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
             "jours_apprentissage": m.learning_days,
             "pieces_observees": len(m.rooms),
             "historique": _history(m),
+            "conditions_actuelles": m.current_key,
+            "molette_chaudiere": m.knob,
         },
     ),
     GlobalDesc(
@@ -242,7 +270,6 @@ class GlobalSensor(_BaseSensor):
 
 
 class RoomSensor(_BaseSensor):
-    _attr_state_class = SensorStateClass.MEASUREMENT
 
     def __init__(
         self,
@@ -261,7 +288,9 @@ class RoomSensor(_BaseSensor):
         self._attr_native_unit_of_measurement = desc.unit
         self._attr_device_class = desc.device_class
         self._attr_device_info = device
-        self._attr_suggested_display_precision = 2
+        self._attr_state_class = desc.state_class
+        if desc.precision is not None:
+            self._attr_suggested_display_precision = desc.precision
 
     @property
     def _learner(self) -> RoomLearner | None:
@@ -270,11 +299,11 @@ class RoomSensor(_BaseSensor):
     @property
     def native_value(self) -> Any:
         learner = self._learner
-        return self._desc.value(learner) if learner else None
+        return self._desc.value(learner, self._manager, self._climate_id) if learner else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         learner = self._learner
         if learner is None:
             return None
-        return {"thermostat": self._climate_id, **self._desc.attrs(learner)}
+        return {"thermostat": self._climate_id, **self._desc.attrs(learner, self._manager, self._climate_id)}

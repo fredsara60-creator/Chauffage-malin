@@ -38,9 +38,28 @@ def ewma(old: float | None, new: float) -> float:
     return old + ALPHA * (new - old)
 
 
+def outdoor_bucket(outdoor: float | None) -> str:
+    """Tranche de température extérieure utilisée pour classer les mesures."""
+    if outdoor is None:
+        return "inconnue"
+    if outdoor < 3:
+        return "<3°C"
+    if outdoor < 8:
+        return "3-8°C"
+    if outdoor < 13:
+        return "8-13°C"
+    return ">=13°C"
+
+
+def condition_key(outdoor: float | None, knob: float | None) -> str:
+    """Clé de conditions : tranche extérieure + position de la molette chaudière."""
+    k = "?" if knob is None else f"{knob:+g}"
+    return f"ext {outdoor_bucket(outdoor)} | molette {k}"
+
+
 @dataclass
 class RoomStats:
-    """Ce qu'une pièce a appris."""
+    """Ce qu'une pièce a appris (globalement ou pour des conditions données)."""
 
     heat_rate: float | None = None  # °C/h vanne ouverte
     heat_samples: int = 0
@@ -51,8 +70,15 @@ class RoomStats:
     loss_k: float | None = None  # 1/h
     loss_samples: int = 0
     avg_open_heating: float | None = None  # ouverture moyenne en chauffe (%)
+    reach_min_per_deg: float | None = None  # minutes par °C pour atteindre une hausse de consigne
+    reach_samples: int = 0
     anomalies: int = 0
     last_anomaly: float | None = None
+
+    @classmethod
+    def load(cls, data: dict[str, Any] | None) -> RoomStats:
+        known = cls.__dataclass_fields__.keys()
+        return cls(**{k: v for k, v in (data or {}).items() if k in known})
 
 
 @dataclass
@@ -61,6 +87,7 @@ class RoomRuntime:
 
     last_t: float | None = None
     last_temp: float | None = None
+    last_target: float | None = None
     heating: bool = False
     ep_start_t: float | None = None
     ep_start_temp: float | None = None
@@ -71,21 +98,38 @@ class RoomRuntime:
     pc_target: float | None = None
     pc_peak: float | None = None
     pc_peak_t: float | None = None
+    pc_key: str | None = None
     cool_start_t: float | None = None
     cool_start_temp: float | None = None
     cool_in_sum: float = 0.0
     cool_out_sum: float = 0.0
     cool_n: int = 0
+    cr_start_t: float | None = None
+    cr_start_temp: float | None = None
+    cr_target: float | None = None
+
+
+REACH_MIN_GAP = 0.3  # °C d'écart minimum pour mesurer une montée en consigne
+REACH_MAX_S = 6 * 3600
+REACH_DONE_MARGIN = 0.1
 
 
 class RoomLearner:
-    """Observe une pièce et met à jour ses statistiques."""
+    """Observe une pièce et met à jour ses statistiques, globales et par conditions."""
 
-    def __init__(self, stats: RoomStats | None = None) -> None:
+    def __init__(
+        self, stats: RoomStats | None = None, bins: dict[str, RoomStats] | None = None
+    ) -> None:
         self.stats = stats or RoomStats()
+        self.bins: dict[str, RoomStats] = bins or {}
         self.rt = RoomRuntime()
 
     # -- outils -----------------------------------------------------------
+    def _targets(self, key: str | None) -> list[RoomStats]:
+        if key is None:
+            return [self.stats]
+        return [self.stats, self.bins.setdefault(key, RoomStats())]
+
     def _reset_cool(self) -> None:
         rt = self.rt
         rt.cool_start_t = None
@@ -101,22 +145,24 @@ class RoomLearner:
         rt.ep_open_sum = 0.0
         rt.ep_open_n = 0
         rt.pc_close_t = None
+        rt.cr_start_t = None
         self._reset_cool()
 
     def _finish_post_close(self) -> None:
-        rt, st = self.rt, self.stats
+        rt = self.rt
         if rt.pc_close_t is None or rt.pc_peak is None:
             rt.pc_close_t = None
             return
         overshoot = max(0.0, rt.pc_peak - (rt.pc_close_temp or rt.pc_peak))
-        st.overshoot = round(ewma(st.overshoot, overshoot), 3)
-        if rt.pc_target is not None:
-            st.overshoot_over_target = round(
-                ewma(st.overshoot_over_target, rt.pc_peak - rt.pc_target), 3
-            )
         ttp = ((rt.pc_peak_t or rt.pc_close_t) - rt.pc_close_t) / 60
-        st.time_to_peak_min = round(ewma(st.time_to_peak_min, ttp), 1)
-        st.overshoot_samples += 1
+        for st in self._targets(rt.pc_key):
+            st.overshoot = round(ewma(st.overshoot, overshoot), 3)
+            if rt.pc_target is not None:
+                st.overshoot_over_target = round(
+                    ewma(st.overshoot_over_target, rt.pc_peak - rt.pc_target), 3
+                )
+            st.time_to_peak_min = round(ewma(st.time_to_peak_min, ttp), 1)
+            st.overshoot_samples += 1
         rt.pc_close_t = None
 
     # -- point d'entrée ---------------------------------------------------
@@ -127,8 +173,12 @@ class RoomLearner:
         target: float | None,
         valve: float | None,
         outdoor: float | None,
+        key: str | None = None,
     ) -> None:
-        """Intègre une mesure (appelée environ une fois par minute)."""
+        """Intègre une mesure (appelée environ une fois par minute).
+
+        key : conditions du moment (tranche extérieure + molette chaudière).
+        """
         rt, st = self.rt, self.stats
         if temp is None:
             return
@@ -147,8 +197,26 @@ class RoomLearner:
             rt.heating = (valve or 0) > 0
             if rt.heating:
                 rt.ep_start_t, rt.ep_start_temp = now, temp
-            rt.last_t, rt.last_temp = now, temp
+            rt.last_t, rt.last_temp, rt.last_target = now, temp, target
             return
+
+        # Montée de consigne (passage en confort) : temps réel pour l'atteindre
+        if target is not None and rt.last_target is not None:
+            if target - rt.last_target >= 0.5 and target - temp >= REACH_MIN_GAP:
+                rt.cr_start_t, rt.cr_start_temp, rt.cr_target = now, temp, target
+            elif rt.cr_start_t is not None and abs(target - (rt.cr_target or target)) > 0.01:
+                rt.cr_start_t = None  # consigne changée en route : mesure abandonnée
+        if rt.cr_start_t is not None and rt.cr_target is not None:
+            if temp >= rt.cr_target - REACH_DONE_MARGIN:
+                gap = rt.cr_target - (rt.cr_start_temp or temp)
+                if gap >= REACH_MIN_GAP:
+                    mpd = (now - rt.cr_start_t) / 60 / gap
+                    for s in self._targets(key):
+                        s.reach_min_per_deg = round(ewma(s.reach_min_per_deg, mpd), 1)
+                        s.reach_samples += 1
+                rt.cr_start_t = None
+            elif now - rt.cr_start_t > REACH_MAX_S:
+                rt.cr_start_t = None
 
         heating = (valve or 0) > 0
 
@@ -169,17 +237,18 @@ class RoomLearner:
             if rt.ep_start_t is not None and rt.ep_start_temp is not None:
                 dur = now - rt.ep_start_t
                 rise = temp - rt.ep_start_temp
-                if dur >= MIN_EPISODE_S and rise >= MIN_RISE:
-                    st.heat_rate = round(ewma(st.heat_rate, rise / (dur / 3600)), 3)
-                    st.heat_samples += 1
-                if rt.ep_open_n:
-                    st.avg_open_heating = round(
-                        ewma(st.avg_open_heating, rt.ep_open_sum / rt.ep_open_n), 1
-                    )
+                for s in self._targets(key):
+                    if dur >= MIN_EPISODE_S and rise >= MIN_RISE:
+                        s.heat_rate = round(ewma(s.heat_rate, rise / (dur / 3600)), 3)
+                        s.heat_samples += 1
+                    if rt.ep_open_n:
+                        s.avg_open_heating = round(
+                            ewma(s.avg_open_heating, rt.ep_open_sum / rt.ep_open_n), 1
+                        )
             rt.ep_start_t = None
             if target is not None and temp >= target - REACHED_MARGIN:
                 rt.pc_close_t, rt.pc_close_temp, rt.pc_target = now, temp, target
-                rt.pc_peak, rt.pc_peak_t = temp, now
+                rt.pc_peak, rt.pc_peak_t, rt.pc_key = temp, now, key
             self._reset_cool()
 
         # Suivi de l'inertie après fermeture
@@ -205,14 +274,22 @@ class RoomLearner:
                 delta = rt.cool_in_sum / rt.cool_n - rt.cool_out_sum / rt.cool_n
                 if delta >= COOL_MIN_DELTA and rate >= 0:
                     k = min(rate / delta, 0.2)
-                    st.loss_k = round(ewma(st.loss_k, k), 4)
-                    st.loss_samples += 1
+                    for s in self._targets(key):
+                        s.loss_k = round(ewma(s.loss_k, k), 4)
+                        s.loss_samples += 1
                 self._reset_cool()
 
         rt.heating = heating
-        rt.last_t, rt.last_temp = now, temp
+        rt.last_t, rt.last_temp, rt.last_target = now, temp, target
 
     # -- valeurs dérivées -------------------------------------------------
+    def best(self, key: str | None, field_samples: str, min_samples: int = 3) -> RoomStats:
+        """Stats des conditions actuelles si assez de mesures, sinon globales."""
+        b = self.bins.get(key) if key else None
+        if b is not None and getattr(b, field_samples) >= min_samples:
+            return b
+        return self.stats
+
     @property
     def minutes_per_degree(self) -> float | None:
         """Minutes de chauffe pour gagner 1 °C."""
@@ -226,13 +303,42 @@ class RoomLearner:
             return None
         return round(self.stats.loss_k * delta, 2)
 
+    def preheat_minutes(self, gap: float, key: str | None) -> float | None:
+        """Estimation du temps pour gagner `gap` °C dans les conditions données."""
+        if gap <= 0:
+            return 0
+        reach = self.best(key, "reach_samples")
+        if reach.reach_min_per_deg:
+            return round(reach.reach_min_per_deg * gap)
+        heat = self.best(key, "heat_samples")
+        if heat.heat_rate and heat.heat_rate > 0:
+            return round(gap / heat.heat_rate * 60)
+        return None
+
+    def bins_summary(self) -> dict[str, dict[str, Any]]:
+        out = {}
+        for k, s in sorted(self.bins.items()):
+            out[k] = {
+                "vitesse_c_h": s.heat_rate,
+                "inertie_c": s.overshoot,
+                "min_par_degre_montee": s.reach_min_per_deg,
+                "pertes_k": s.loss_k,
+                "mesures": s.heat_samples + s.overshoot_samples + s.loss_samples + s.reach_samples,
+            }
+        return out
+
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self.stats)
+        return {"global": asdict(self.stats), "bins": {k: asdict(v) for k, v in self.bins.items()}}
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> RoomLearner:
-        known = RoomStats.__dataclass_fields__.keys()
-        return cls(RoomStats(**{k: v for k, v in (data or {}).items() if k in known}))
+        data = data or {}
+        if "global" in data:
+            return cls(
+                RoomStats.load(data.get("global")),
+                {k: RoomStats.load(v) for k, v in (data.get("bins") or {}).items()},
+            )
+        return cls(RoomStats.load(data))  # format v0.1.0/v0.1.1
 
 
 @dataclass

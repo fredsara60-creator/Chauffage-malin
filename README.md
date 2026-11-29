@@ -16,6 +16,8 @@ Pour chaque pièce (thermostat Versatile), mesure toutes les minutes :
 
 Pour la chaudière : démarrages du brûleur (les marches de moins de 30 s, préchauffage, sont ignorées), durée moyenne d'une marche, temps où l'autorisation chaudière est coupée, litres consommés, historique sur 30 jours.
 
+Chaque mesure est aussi classée par **conditions** : tranche de température extérieure (< 3, 3-8, 8-13, ≥ 13 °C) et **position de la molette ☀️ de la chaudière** (entité `number` à mettre à jour à la main quand on la tourne). Elle mesure aussi le **temps réel pour atteindre le confort** (minutes par °C) et lit les **plannings Scheduler** pour estimer, pièce par pièce, le prochain confort, le préchauffage nécessaire et l'heure de démarrage idéale (estimation seulement).
+
 Les mesures anormales (saut de plus de 0,8 °C en 6 min : objet posé sur le capteur, fenêtre…) sont écartées.
 
 ## Installation
@@ -27,4 +29,5 @@ Les mesures anormales (saut de plus de 0,8 °C en 6 min : objet posé sur le cap
 ## Feuille de route
 
 - [x] v0.1 — observation et apprentissage
+- [x] v0.1.2 — classement par température extérieure et molette chaudière, lecture des plannings Scheduler, estimation du préchauffage
 - [ ] v0.2 — arrêt anticipé selon l'inertie apprise, préchauffage au plus juste, regroupement des demandes de chauffe, prévisions météo ; interrupteur « mode actif » désactivé par défaut, retour à Versatile seul en cas de problème

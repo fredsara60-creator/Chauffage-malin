@@ -27,6 +27,7 @@ from .const import (
     CONF_LITRES_PER_HOUR,
     CONF_OUTDOOR,
     DEFAULT_LEARNING_DAYS,
+    DEFAULT_KNOB,
     DEFAULT_LITRES_PER_HOUR,
     DOMAIN,
     SAVE_DELAY_S,
@@ -34,7 +35,8 @@ from .const import (
     STORAGE_VERSION,
     TICK_SECONDS,
 )
-from .learner import BoilerLearner, RoomLearner
+from .learner import BoilerLearner, RoomLearner, condition_key
+from .planning import next_comfort
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,10 +63,13 @@ class ChauffageMalinManager:
         self.rooms: dict[str, RoomLearner] = {}
         self.boiler: BoilerLearner | None = None
         self.first_seen: float | None = None
+        self.knob: float | None = DEFAULT_KNOB
+        self.room_plan: dict[str, dict[str, Any]] = {}
         self._store: Store[dict[str, Any]] = Store(
             hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}"
         )
         self._unsubs: list = []
+        self.current_key: str | None = None
 
     # -- cycle de vie ------------------------------------------------------
     async def async_start(self) -> None:
@@ -74,6 +79,8 @@ class ChauffageMalinManager:
         self.rooms = {cid: RoomLearner.from_dict(rooms_data.get(cid)) for cid in self.climates}
         self.boiler = BoilerLearner.from_dict(data.get("boiler"), today)
         self.first_seen = data.get("first_seen") or dt_util.utcnow().timestamp()
+        if "knob" in data:
+            self.knob = data.get("knob")
         if self.boiler.today.date != today:
             self.boiler.roll_day(today)
 
@@ -133,6 +140,11 @@ class ChauffageMalinManager:
                     allowed = st.state == STATE_ON
             self.boiler.tick(TICK_SECONDS, allowed, outdoor)
 
+        key = condition_key(outdoor, self.knob)
+        self.current_key = key
+        schedules = self._schedules()
+        local_now = dt_util.now()
+
         for cid, learner in self.rooms.items():
             st = self.hass.states.get(cid)
             if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
@@ -150,8 +162,51 @@ class ChauffageMalinManager:
                 _float(attrs.get("temperature")),
                 valve,
                 outdoor,
+                key,
             )
+            self._update_plan(cid, learner, attrs, schedules, local_now, key)
         self._schedule_save()
+
+    # -- plannings ---------------------------------------------------------
+    def _schedules(self) -> list[dict[str, Any]]:
+        """Plannings Scheduler actifs (lecture seule)."""
+        out = []
+        for st in self.hass.states.async_all("switch"):
+            a = st.attributes
+            if st.state == STATE_ON and "timeslots" in a and "actions" in a and "entities" in a:
+                out.append(
+                    {
+                        "weekdays": a.get("weekdays"),
+                        "timeslots": a.get("timeslots"),
+                        "actions": a.get("actions"),
+                        "entities": a.get("entities"),
+                    }
+                )
+        return out
+
+    def _update_plan(self, cid, learner, attrs, schedules, local_now, key) -> None:
+        nxt = next_comfort(schedules, cid, local_now)
+        presets = attrs.get("preset_temperatures") or {}
+        comfort = _float(presets.get("comfort_temp"))
+        temp = _float(attrs.get("current_temperature"))
+        preheat = None
+        ideal = None
+        if comfort is not None and temp is not None:
+            preheat = learner.preheat_minutes(comfort - temp, key)
+            if nxt is not None and preheat is not None:
+                ideal = nxt - timedelta(minutes=preheat)
+        self.room_plan[cid] = {
+            "next_comfort": nxt,
+            "comfort_temp": comfort,
+            "preheat_min": preheat,
+            "ideal_start": ideal,
+        }
+
+    def set_knob(self, value: float | None) -> None:
+        """Position de la molette ☀️ de la chaudière (saisie par Fred)."""
+        self.knob = value
+        self._schedule_save()
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
 
     # -- outils ------------------------------------------------------------
     def _state_float(self, entity_id: str | None) -> float | None:
@@ -166,6 +221,7 @@ class ChauffageMalinManager:
     def _data_to_save(self) -> dict[str, Any]:
         return {
             "first_seen": self.first_seen,
+            "knob": self.knob,
             "rooms": {cid: r.to_dict() for cid, r in self.rooms.items()},
             "boiler": self.boiler.to_dict() if self.boiler else None,
         }

@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 
 from .manager import ChauffageMalinManager
 
-PLATFORMS: list[Platform] = [Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.NUMBER]
 
 type ChauffageMalinConfigEntry = ConfigEntry[ChauffageMalinManager]
 
