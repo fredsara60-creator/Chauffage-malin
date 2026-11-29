@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Chauffage Malin",
+        "description": "Observation mode: learns how the house behaves without controlling anything.",
+        "data": {
+          "climates": "Versatile thermostats to observe",
+          "burner_entity": "Burner running sensor",
+          "boiler_switch_entity": "Boiler permission switch",
+          "outdoor_entity": "Outdoor temperature",
+          "litres_per_hour": "Nozzle flow (L/h)",
+          "learning_days": "Learning period (days)"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Observed entities",
+        "data": {
+          "climates": "Versatile thermostats to observe",
+          "burner_entity": "Burner running sensor",
+          "boiler_switch_entity": "Boiler permission switch",
+          "outdoor_entity": "Outdoor temperature",
+          "litres_per_hour": "Nozzle flow (L/h)",
+          "learning_days": "Learning period (days)"
+        }
+      }
+    }
+  }
+}

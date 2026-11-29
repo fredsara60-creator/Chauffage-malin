@@ -1,0 +1,280 @@
+"""Capteurs de Chauffage Malin."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import UnitOfTemperature, UnitOfTime, UnitOfVolume
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
+
+from . import ChauffageMalinConfigEntry
+from .const import DOMAIN, SIGNAL_UPDATED, VERSION
+from .learner import RoomLearner
+from .manager import ChauffageMalinManager
+
+UNIT_RATE = "°C/h"
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ChauffageMalinConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    manager = entry.runtime_data
+    main_device = DeviceInfo(
+        identifiers={(DOMAIN, entry.entry_id)},
+        name="Chauffage Malin",
+        manufacturer="Fred & Claude",
+        model="Apprentissage thermique (observation)",
+        sw_version=VERSION,
+        entry_type=DeviceEntryType.SERVICE,
+    )
+    entities: list[SensorEntity] = [
+        GlobalSensor(manager, entry.entry_id, main_device, desc) for desc in GLOBAL_SENSORS
+    ]
+    for climate_id in manager.rooms:
+        state = hass.states.get(climate_id)
+        room_name = (
+            state.attributes.get("friendly_name") if state is not None else None
+        ) or climate_id.split(".", 1)[1].replace("_", " ").title()
+        room_device = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.entry_id}_{climate_id}")},
+            name=f"Chauffage Malin · {room_name}",
+            manufacturer="Fred & Claude",
+            model="Pièce observée",
+            sw_version=VERSION,
+            entry_type=DeviceEntryType.SERVICE,
+            via_device=(DOMAIN, entry.entry_id),
+        )
+        entities.extend(
+            RoomSensor(manager, entry.entry_id, climate_id, room_device, desc)
+            for desc in ROOM_SENSORS
+        )
+    async_add_entities(entities)
+
+
+# -- descriptions -----------------------------------------------------------
+@dataclass(frozen=True, kw_only=True)
+class RoomDesc:
+    key: str
+    name: str
+    icon: str
+    unit: str | None
+    value: Callable[[RoomLearner], Any]
+    attrs: Callable[[RoomLearner], dict[str, Any]]
+    device_class: SensorDeviceClass | None = None
+
+
+ROOM_SENSORS: tuple[RoomDesc, ...] = (
+    RoomDesc(
+        key="vitesse_chauffe",
+        name="Vitesse de chauffe",
+        icon="mdi:thermometer-chevron-up",
+        unit=UNIT_RATE,
+        value=lambda r: r.stats.heat_rate,
+        attrs=lambda r: {
+            "minutes_pour_1_degre": r.minutes_per_degree,
+            "ouverture_moyenne_vanne": r.stats.avg_open_heating,
+            "echantillons": r.stats.heat_samples,
+        },
+    ),
+    RoomDesc(
+        key="inertie",
+        name="Inertie après fermeture",
+        icon="mdi:radiator",
+        unit=UnitOfTemperature.CELSIUS,
+        value=lambda r: r.stats.overshoot,
+        attrs=lambda r: {
+            "delai_jusqu_au_pic_min": r.stats.time_to_peak_min,
+            "pic_au_dessus_consigne": r.stats.overshoot_over_target,
+            "echantillons": r.stats.overshoot_samples,
+            "mesures_anormales": r.stats.anomalies,
+            "derniere_mesure_anormale": (
+                dt_util.as_local(dt_util.utc_from_timestamp(r.stats.last_anomaly)).isoformat()
+                if r.stats.last_anomaly
+                else None
+            ),
+        },
+    ),
+    RoomDesc(
+        key="deperdition",
+        name="Déperdition (10 °C d'écart)",
+        icon="mdi:home-thermometer-outline",
+        unit=UNIT_RATE,
+        value=lambda r: r.loss_per_hour(10.0),
+        attrs=lambda r: {"coefficient_k": r.stats.loss_k, "echantillons": r.stats.loss_samples},
+    ),
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class GlobalDesc:
+    key: str
+    name: str
+    icon: str
+    unit: str | None
+    value: Callable[[ChauffageMalinManager], Any]
+    attrs: Callable[[ChauffageMalinManager], dict[str, Any]] | None = None
+    device_class: SensorDeviceClass | None = None
+    state_class: SensorStateClass | None = None
+
+
+def _history(m: ChauffageMalinManager) -> list[dict[str, Any]]:
+    if m.boiler is None:
+        return []
+    out = []
+    for d in m.boiler.history[-10:]:
+        out.append(
+            {
+                "date": d.get("date"),
+                "demarrages": d.get("starts"),
+                "bruleur_min": round((d.get("run_s") or 0) / 60),
+                "fioul_l": round((d.get("run_s") or 0) / 3600 * m.litres_per_hour, 1),
+                "chaudiere_coupee_min": round((d.get("boiler_off_s") or 0) / 60),
+                "ext_moy": d.get("avg_outdoor"),
+            }
+        )
+    return out
+
+
+GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
+    GlobalDesc(
+        key="statut",
+        name="Statut",
+        icon="mdi:brain",
+        unit=None,
+        value=lambda m: m.status,
+        attrs=lambda m: {
+            "mode": "observation",
+            "jour": m.learning_day,
+            "jours_apprentissage": m.learning_days,
+            "pieces_observees": len(m.rooms),
+            "historique": _history(m),
+        },
+    ),
+    GlobalDesc(
+        key="demarrages_aujourdhui",
+        name="Démarrages brûleur aujourd'hui",
+        icon="mdi:fire",
+        unit=None,
+        value=lambda m: m.boiler.today.starts if m.boiler else None,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="duree_moyenne_marche",
+        name="Durée moyenne d'une marche",
+        icon="mdi:timer-outline",
+        unit=UnitOfTime.MINUTES,
+        value=lambda m: m.boiler.avg_run_min if m.boiler else None,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="fioul_aujourdhui",
+        name="Fioul aujourd'hui",
+        icon="mdi:barrel",
+        unit=UnitOfVolume.LITERS,
+        value=lambda m: m.litres_today(),
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="chaudiere_coupee_aujourdhui",
+        name="Chaudière coupée aujourd'hui",
+        icon="mdi:power-plug-off-outline",
+        unit=UnitOfTime.MINUTES,
+        value=lambda m: round(m.boiler.today.boiler_off_s / 60) if m.boiler else None,
+        device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+)
+
+
+# -- entités ----------------------------------------------------------------
+class _BaseSensor(SensorEntity):
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, manager: ChauffageMalinManager) -> None:
+        self._manager = manager
+
+    async def async_added_to_hass(self) -> None:
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, SIGNAL_UPDATED, self._handle_update)
+        )
+
+    @callback
+    def _handle_update(self) -> None:
+        self.async_write_ha_state()
+
+
+class GlobalSensor(_BaseSensor):
+    def __init__(
+        self, manager: ChauffageMalinManager, entry_id: str, device: DeviceInfo, desc: GlobalDesc
+    ) -> None:
+        super().__init__(manager)
+        self._desc = desc
+        self._attr_unique_id = f"{entry_id}_{desc.key}"
+        self._attr_name = desc.name
+        self._attr_icon = desc.icon
+        self._attr_native_unit_of_measurement = desc.unit
+        self._attr_device_class = desc.device_class
+        self._attr_state_class = desc.state_class
+        self._attr_device_info = device
+
+    @property
+    def native_value(self) -> Any:
+        return self._desc.value(self._manager)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        return self._desc.attrs(self._manager) if self._desc.attrs else None
+
+
+class RoomSensor(_BaseSensor):
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        manager: ChauffageMalinManager,
+        entry_id: str,
+        climate_id: str,
+        device: DeviceInfo,
+        desc: RoomDesc,
+    ) -> None:
+        super().__init__(manager)
+        self._desc = desc
+        self._climate_id = climate_id
+        self._attr_unique_id = f"{entry_id}_{climate_id}_{desc.key}"
+        self._attr_name = desc.name
+        self._attr_icon = desc.icon
+        self._attr_native_unit_of_measurement = desc.unit
+        self._attr_device_class = desc.device_class
+        self._attr_device_info = device
+        self._attr_suggested_display_precision = 2
+
+    @property
+    def _learner(self) -> RoomLearner | None:
+        return self._manager.rooms.get(self._climate_id)
+
+    @property
+    def native_value(self) -> Any:
+        learner = self._learner
+        return self._desc.value(learner) if learner else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        learner = self._learner
+        if learner is None:
+            return None
+        return {"thermostat": self._climate_id, **self._desc.attrs(learner)}

@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Chauffage Malin",
+        "description": "Mode observation : l'intégration apprend le comportement de la maison sans rien piloter.",
+        "data": {
+          "climates": "Thermostats Versatile à observer",
+          "burner_entity": "Capteur « brûleur en marche »",
+          "boiler_switch_entity": "Interrupteur d'autorisation chaudière (Shelly)",
+          "outdoor_entity": "Température extérieure",
+          "litres_per_hour": "Débit du gicleur (L/h)",
+          "learning_days": "Durée d'apprentissage (jours)"
+        }
+      }
+    },
+    "abort": {
+      "single_instance_allowed": "Chauffage Malin est déjà configuré."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Entités observées",
+        "data": {
+          "climates": "Thermostats Versatile à observer",
+          "burner_entity": "Capteur « brûleur en marche »",
+          "boiler_switch_entity": "Interrupteur d'autorisation chaudière (Shelly)",
+          "outdoor_entity": "Température extérieure",
+          "litres_per_hour": "Débit du gicleur (L/h)",
+          "learning_days": "Durée d'apprentissage (jours)"
+        }
+      }
+    }
+  }
+}

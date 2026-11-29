@@ -1,0 +1,193 @@
+"""Gestionnaire : relie Home Assistant au module d'apprentissage.
+
+Mode observation : ce gestionnaire lit des états, il n'appelle aucun service.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import logging
+from typing import Any
+
+from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_BOILER_SWITCH,
+    CONF_BURNER,
+    CONF_CLIMATES,
+    CONF_LEARNING_DAYS,
+    CONF_LITRES_PER_HOUR,
+    CONF_OUTDOOR,
+    DEFAULT_LEARNING_DAYS,
+    DEFAULT_LITRES_PER_HOUR,
+    DOMAIN,
+    SAVE_DELAY_S,
+    SIGNAL_UPDATED,
+    STORAGE_VERSION,
+    TICK_SECONDS,
+)
+from .learner import BoilerLearner, RoomLearner
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class ChauffageMalinManager:
+    """Observe les VTherm et la chaudière, et apprend."""
+
+    def __init__(self, hass: HomeAssistant, entry_id: str, config: dict[str, Any]) -> None:
+        self.hass = hass
+        self.entry_id = entry_id
+        self.climates: list[str] = list(config.get(CONF_CLIMATES, []))
+        self.burner: str | None = config.get(CONF_BURNER)
+        self.boiler_switch: str | None = config.get(CONF_BOILER_SWITCH)
+        self.outdoor: str | None = config.get(CONF_OUTDOOR)
+        self.litres_per_hour = float(config.get(CONF_LITRES_PER_HOUR, DEFAULT_LITRES_PER_HOUR))
+        self.learning_days = int(config.get(CONF_LEARNING_DAYS, DEFAULT_LEARNING_DAYS))
+        self.rooms: dict[str, RoomLearner] = {}
+        self.boiler: BoilerLearner | None = None
+        self.first_seen: float | None = None
+        self._store: Store[dict[str, Any]] = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}.{entry_id}"
+        )
+        self._unsubs: list = []
+
+    # -- cycle de vie ------------------------------------------------------
+    async def async_start(self) -> None:
+        data = await self._store.async_load() or {}
+        today = dt_util.now().date().isoformat()
+        rooms_data = data.get("rooms", {})
+        self.rooms = {cid: RoomLearner.from_dict(rooms_data.get(cid)) for cid in self.climates}
+        self.boiler = BoilerLearner.from_dict(data.get("boiler"), today)
+        self.first_seen = data.get("first_seen") or dt_util.utcnow().timestamp()
+        if self.boiler.today.date != today:
+            self.boiler.roll_day(today)
+
+        if self.burner:
+            state = self.hass.states.get(self.burner)
+            if state is not None and state.state == STATE_ON:
+                self.boiler.burner_on_since = dt_util.utcnow().timestamp()
+            self._unsubs.append(
+                async_track_state_change_event(self.hass, [self.burner], self._burner_event)
+            )
+        self._unsubs.append(
+            async_track_time_interval(self.hass, self._tick, timedelta(seconds=TICK_SECONDS))
+        )
+        self._schedule_save()
+        _LOGGER.info(
+            "Chauffage Malin démarré en mode observation (%d pièces)", len(self.rooms)
+        )
+
+    async def async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+        await self._store.async_save(self._data_to_save())
+
+    # -- événements --------------------------------------------------------
+    @callback
+    def _burner_event(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data.get("new_state")
+        if new is None or new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN) or self.boiler is None:
+            return
+        try:
+            self.boiler.burner_changed(new.last_changed.timestamp(), new.state == STATE_ON)
+        except Exception:  # noqa: BLE001 - ne jamais casser HA pour une statistique
+            _LOGGER.exception("Erreur pendant le suivi du brûleur")
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    @callback
+    def _tick(self, _now: Any = None) -> None:
+        try:
+            self._do_tick()
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Erreur pendant l'apprentissage")
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    def _do_tick(self) -> None:
+        now = dt_util.utcnow().timestamp()
+        today = dt_util.now().date().isoformat()
+        outdoor = self._state_float(self.outdoor)
+
+        if self.boiler is not None:
+            if self.boiler.today.date != today:
+                self.boiler.roll_day(today)
+            allowed = None
+            if self.boiler_switch:
+                st = self.hass.states.get(self.boiler_switch)
+                if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                    allowed = st.state == STATE_ON
+            self.boiler.tick(TICK_SECONDS, allowed, outdoor)
+
+        for cid, learner in self.rooms.items():
+            st = self.hass.states.get(cid)
+            if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                continue
+            attrs = st.attributes
+            valve = _float(attrs.get("valve_open_percent"))
+            if valve is None:
+                on_percent = _float(attrs.get("on_percent"))
+                valve = on_percent * 100 if on_percent is not None else None
+            if st.state == "off":
+                valve = 0.0
+            learner.update(
+                now,
+                _float(attrs.get("current_temperature")),
+                _float(attrs.get("temperature")),
+                valve,
+                outdoor,
+            )
+        self._schedule_save()
+
+    # -- outils ------------------------------------------------------------
+    def _state_float(self, entity_id: str | None) -> float | None:
+        if not entity_id:
+            return None
+        st = self.hass.states.get(entity_id)
+        return _float(st.state) if st is not None else None
+
+    def _schedule_save(self) -> None:
+        self._store.async_delay_save(self._data_to_save, SAVE_DELAY_S)
+
+    def _data_to_save(self) -> dict[str, Any]:
+        return {
+            "first_seen": self.first_seen,
+            "rooms": {cid: r.to_dict() for cid, r in self.rooms.items()},
+            "boiler": self.boiler.to_dict() if self.boiler else None,
+        }
+
+    # -- valeurs exposées --------------------------------------------------
+    @property
+    def learning_day(self) -> int:
+        if self.first_seen is None:
+            return 0
+        return int((dt_util.utcnow().timestamp() - self.first_seen) // 86400) + 1
+
+    @property
+    def status(self) -> str:
+        day = self.learning_day
+        if day <= self.learning_days:
+            return f"Observation – jour {day}/{self.learning_days}"
+        return "Apprentissage terminé – observation continue"
+
+    def litres_today(self) -> float | None:
+        if self.boiler is None:
+            return None
+        run_s = self.boiler.today.run_s
+        if self.boiler.burner_on_since is not None:
+            run_s += max(0.0, dt_util.utcnow().timestamp() - self.boiler.burner_on_since)
+        return round(run_s / 3600 * self.litres_per_hour, 2)

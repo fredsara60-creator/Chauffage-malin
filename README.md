@@ -1,0 +1,30 @@
+# Chauffage Malin
+
+Intégration Home Assistant qui **apprend le comportement thermique d'une maison** chauffée par une chaudière (fioul, gaz) avec des radiateurs à inertie et des thermostats [Versatile Thermostat](https://github.com/jmcollin78/versatile_thermostat), pour viser **le confort et les économies de combustible**.
+
+> Projet personnel de Fred & Claude. Version 0.1 : **mode observation seule**, l'intégration ne pilote rien.
+
+## Ce qu'elle apprend
+
+Pour chaque pièce (thermostat Versatile), mesure toutes les minutes :
+
+| Capteur | Signification |
+|---|---|
+| Vitesse de chauffe | °C gagnés par heure vanne ouverte (attribut : minutes pour +1 °C) |
+| Inertie après fermeture | °C gagnés après la fermeture de la vanne une fois la consigne atteinte, et délai jusqu'au pic |
+| Déperdition (10 °C d'écart) | °C perdus par heure pour 10 °C d'écart intérieur/extérieur |
+
+Pour la chaudière : démarrages du brûleur (les marches de moins de 30 s, préchauffage, sont ignorées), durée moyenne d'une marche, temps où l'autorisation chaudière est coupée, litres consommés, historique sur 30 jours.
+
+Les mesures anormales (saut de plus de 0,8 °C en 6 min : objet posé sur le capteur, fenêtre…) sont écartées.
+
+## Installation
+
+1. Copier `custom_components/chauffage_malin` dans le dossier `custom_components` de Home Assistant (ou ajouter ce dépôt comme dépôt personnalisé dans la Marketplace / HACS).
+2. Redémarrer Home Assistant.
+3. Paramètres → Appareils et services → Ajouter une intégration → **Chauffage Malin**, puis choisir les thermostats, le capteur brûleur, l'interrupteur chaudière et la température extérieure.
+
+## Feuille de route
+
+- [x] v0.1 — observation et apprentissage
+- [ ] v0.2 — arrêt anticipé selon l'inertie apprise, préchauffage au plus juste, regroupement des demandes de chauffe, prévisions météo ; interrupteur « mode actif » désactivé par défaut, retour à Versatile seul en cas de problème
