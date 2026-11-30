@@ -10,7 +10,8 @@
           "boiler_switch_entity": "Boiler permission switch",
           "outdoor_entity": "Outdoor temperature",
           "litres_per_hour": "Nozzle flow (L/h)",
-          "learning_days": "Learning period (days)"
+          "learning_days": "Learning period (days)",
+          "water_entity": "Water temperature leaving the boiler (optional)"
         }
       }
     },
@@ -28,7 +29,8 @@
           "boiler_switch_entity": "Boiler permission switch",
           "outdoor_entity": "Outdoor temperature",
           "litres_per_hour": "Nozzle flow (L/h)",
-          "learning_days": "Learning period (days)"
+          "learning_days": "Learning period (days)",
+          "water_entity": "Water temperature leaving the boiler (optional)"
         }
       }
     }

@@ -20,6 +20,20 @@ Chaque mesure est aussi classée par **conditions** : tranche de température ex
 
 Les mesures anormales (saut de plus de 0,8 °C en 6 min : objet posé sur le capteur, fenêtre…) sont écartées.
 
+
+## Eau de départ chaudière (v0.1.3)
+
+Avec une sonde posée sur le tuyau de départ (ex. SONOFF SNZB-02LD), l'intégration apprend, par conditions (extérieur + molette) :
+
+| Capteur | Signification |
+|---|---|
+| Eau : pic après chauffe | température maximale de l'eau juste après l'arrêt du brûleur |
+| Eau : au redémarrage du brûleur | température de l'eau quand le brûleur repart |
+| Eau : écart de l'aquastat | pic − redémarrage : l'écart de régulation de la chaudière |
+| Eau : maximum aujourd'hui | température la plus haute de la journée |
+
+La sonde est collée au tuyau : elle lit quelques degrés de moins que l'eau et avec un léger retard, d'où la mesure du pic jusqu'à 6 min après l'arrêt.
+
 ## Installation
 
 1. Copier `custom_components/chauffage_malin` dans le dossier `custom_components` de Home Assistant (ou ajouter ce dépôt comme dépôt personnalisé dans la Marketplace / HACS).

@@ -17,12 +17,14 @@ from .const import (
     CONF_LEARNING_DAYS,
     CONF_LITRES_PER_HOUR,
     CONF_OUTDOOR,
+    CONF_WATER,
     DEFAULT_BOILER_SWITCH,
     DEFAULT_BURNER,
     DEFAULT_CLIMATES,
     DEFAULT_LEARNING_DAYS,
     DEFAULT_LITRES_PER_HOUR,
     DEFAULT_OUTDOOR,
+    DEFAULT_WATER,
     DOMAIN,
 )
 
@@ -44,6 +46,9 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
             ): selector.EntitySelector(selector.EntitySelectorConfig(domain="switch")),
             vol.Required(
                 CONF_OUTDOOR, default=defaults.get(CONF_OUTDOOR, DEFAULT_OUTDOOR)
+            ): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
+            vol.Optional(
+                CONF_WATER, default=defaults.get(CONF_WATER, DEFAULT_WATER)
             ): selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor")),
             vol.Required(
                 CONF_LITRES_PER_HOUR,

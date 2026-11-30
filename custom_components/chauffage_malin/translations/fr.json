@@ -10,7 +10,8 @@
           "boiler_switch_entity": "Interrupteur d'autorisation chaudière (Shelly)",
           "outdoor_entity": "Température extérieure",
           "litres_per_hour": "Débit du gicleur (L/h)",
-          "learning_days": "Durée d'apprentissage (jours)"
+          "learning_days": "Durée d'apprentissage (jours)",
+          "water_entity": "Température de l'eau en sortie de chaudière (facultatif)"
         }
       }
     },
@@ -28,7 +29,8 @@
           "boiler_switch_entity": "Interrupteur d'autorisation chaudière (Shelly)",
           "outdoor_entity": "Température extérieure",
           "litres_per_hour": "Débit du gicleur (L/h)",
-          "learning_days": "Durée d'apprentissage (jours)"
+          "learning_days": "Durée d'apprentissage (jours)",
+          "water_entity": "Température de l'eau en sortie de chaudière (facultatif)"
         }
       }
     }

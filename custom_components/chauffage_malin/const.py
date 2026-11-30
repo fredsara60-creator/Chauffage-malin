@@ -1,7 +1,7 @@
 """Constantes de Chauffage Malin."""
 
 DOMAIN = "chauffage_malin"
-VERSION = "0.1.2"
+VERSION = "0.1.3"
 
 CONF_CLIMATES = "climates"
 CONF_BURNER = "burner_entity"
@@ -9,6 +9,7 @@ CONF_BOILER_SWITCH = "boiler_switch_entity"
 CONF_OUTDOOR = "outdoor_entity"
 CONF_LITRES_PER_HOUR = "litres_per_hour"
 CONF_LEARNING_DAYS = "learning_days"
+CONF_WATER = "water_entity"
 
 DEFAULT_CLIMATES = [
     "climate.salon",
@@ -21,6 +22,7 @@ DEFAULT_CLIMATES = [
 DEFAULT_BURNER = "binary_sensor.bruleur_chaudiere"
 DEFAULT_BOILER_SWITCH = "switch.commande_chaudiere"
 DEFAULT_OUTDOOR = "sensor.gw1100a_outdoor_temperature"
+DEFAULT_WATER = "sensor.capteur_eau_chaudiere"
 DEFAULT_LITRES_PER_HOUR = 3.85
 DEFAULT_LEARNING_DAYS = 10
 DEFAULT_KNOB = -2.0

@@ -415,3 +415,154 @@ class BoilerLearner:
             history=list(data.get("history", [])),
             avg_run_min=data.get("avg_run_min"),
         )
+
+
+# -- eau de départ chaudière (sonde sur le tuyau, v0.1.3) -------------------
+WATER_PEAK_AFTER_STOP_S = 6 * 60  # la sonde du tuyau suit avec retard : pic après l'arrêt
+WATER_MIN_VALID = 5.0
+WATER_MAX_VALID = 100.0
+
+
+@dataclass
+class WaterStats:
+    """Températures d'eau apprises pour une condition (ext. + molette)."""
+
+    start_temp: float | None = None  # eau au démarrage du brûleur
+    stop_temp: float | None = None  # eau à l'arrêt du brûleur (coupure aquastat)
+    peak_temp: float | None = None  # pic d'eau juste après l'arrêt
+    rise_c_min: float | None = None  # montée de l'eau pendant la marche (°C/min)
+    cycles: int = 0
+
+    @property
+    def differential(self) -> float | None:
+        if self.peak_temp is None or self.start_temp is None:
+            return None
+        return round(self.peak_temp - self.start_temp, 1)
+
+    @classmethod
+    def load(cls, data: dict[str, Any] | None) -> WaterStats:
+        known = cls.__dataclass_fields__.keys()
+        return cls(**{k: v for k, v in (data or {}).items() if k in known})
+
+
+@dataclass
+class WaterLearner:
+    """Apprend à quelle température l'eau sort de la chaudière."""
+
+    stats: WaterStats = field(default_factory=WaterStats)
+    bins: dict[str, WaterStats] = field(default_factory=dict)
+    today_date: str | None = None
+    today_max: float | None = None
+    today_min_start: float | None = None
+    # cycle en cours (non sauvegardé)
+    run_start_ts: float | None = None
+    run_start_temp: float | None = None
+    stop_ts: float | None = None
+    stop_temp: float | None = None
+    stop_key: str | None = None
+    run_rise: float | None = None
+    peak_after_stop: float | None = None
+    last_temp: float | None = None
+
+    @staticmethod
+    def _valid(t: float | None) -> bool:
+        return t is not None and WATER_MIN_VALID <= t <= WATER_MAX_VALID
+
+    def roll_day(self, date: str) -> None:
+        if self.today_date != date:
+            self.today_date = date
+            self.today_max = None
+            self.today_min_start = None
+
+    def water_changed(self, now: float, temp: float | None, date: str) -> None:
+        if not self._valid(temp):
+            return
+        self.roll_day(date)
+        self.last_temp = temp
+        self.today_max = temp if self.today_max is None else max(self.today_max, temp)
+        if self.stop_ts is not None:
+            if now - self.stop_ts <= WATER_PEAK_AFTER_STOP_S:
+                self.peak_after_stop = max(self.peak_after_stop or temp, temp)
+            else:
+                self._close_cycle()
+
+    def burner_changed(self, now: float, on: bool, key: str | None, date: str) -> None:
+        self.roll_day(date)
+        temp = self.last_temp if self._valid(self.last_temp) else None
+        if on:
+            if self.stop_ts is not None:
+                self._close_cycle()
+            self.run_start_ts = now
+            self.run_start_temp = temp
+            if temp is not None:
+                self.today_min_start = (
+                    temp if self.today_min_start is None else min(self.today_min_start, temp)
+                )
+        elif self.run_start_ts is not None:
+            dur_min = (now - self.run_start_ts) / 60
+            if temp is not None and self.run_start_temp is not None and dur_min >= 1:
+                self.run_rise = (temp - self.run_start_temp) / dur_min
+            self.stop_ts = now
+            self.stop_temp = temp
+            self.stop_key = key
+            self.peak_after_stop = temp
+            self.run_start_ts = None
+
+    def tick(self, now: float) -> None:
+        if self.stop_ts is not None and now - self.stop_ts > WATER_PEAK_AFTER_STOP_S:
+            self._close_cycle()
+
+    def _close_cycle(self) -> None:
+        if self.stop_ts is None:
+            return
+        targets = [self.stats]
+        if self.stop_key:
+            targets.append(self.bins.setdefault(self.stop_key, WaterStats()))
+        for s in targets:
+            if self.run_start_temp is not None:
+                s.start_temp = round(ewma(s.start_temp, self.run_start_temp), 1)
+            if self.stop_temp is not None:
+                s.stop_temp = round(ewma(s.stop_temp, self.stop_temp), 1)
+            if self.peak_after_stop is not None:
+                s.peak_temp = round(ewma(s.peak_temp, self.peak_after_stop), 1)
+            if self.run_rise is not None and self.run_rise > 0:
+                s.rise_c_min = round(ewma(s.rise_c_min, self.run_rise), 2)
+            s.cycles += 1
+        self.stop_ts = None
+        self.stop_temp = None
+        self.peak_after_stop = None
+        self.run_rise = None
+        self.run_start_temp = None
+
+    def bins_summary(self) -> dict[str, dict[str, Any]]:
+        return {
+            k: {
+                "eau_au_demarrage": s.start_temp,
+                "eau_a_l_arret": s.stop_temp,
+                "pic_eau": s.peak_temp,
+                "ecart_aquastat": s.differential,
+                "montee_c_min": s.rise_c_min,
+                "cycles": s.cycles,
+            }
+            for k, s in sorted(self.bins.items())
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "global": asdict(self.stats),
+            "bins": {k: asdict(v) for k, v in self.bins.items()},
+            "today_date": self.today_date,
+            "today_max": self.today_max,
+            "today_min_start": self.today_min_start,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> WaterLearner:
+        data = data or {}
+        return cls(
+            stats=WaterStats.load(data.get("global")),
+            bins={k: WaterStats.load(v) for k, v in (data.get("bins") or {}).items()},
+            today_date=data.get("today_date"),
+            today_max=data.get("today_max"),
+            today_min_start=data.get("today_min_start"),
+        )

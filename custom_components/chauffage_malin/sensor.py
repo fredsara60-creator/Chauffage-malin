@@ -174,6 +174,30 @@ def _history(m: ChauffageMalinManager) -> list[dict[str, Any]]:
     return out
 
 
+def _water_attrs(m: ChauffageMalinManager) -> dict[str, Any]:
+    w = m.water_learner
+    return {
+        "sonde": m.water,
+        "eau_actuelle": m.water_now(),
+        "eau_max_aujourd_hui": w.today_max,
+        "eau_min_au_demarrage_aujourd_hui": w.today_min_start,
+        "eau_au_demarrage": w.stats.start_temp,
+        "eau_a_l_arret": w.stats.stop_temp,
+        "pic_eau": w.stats.peak_temp,
+        "ecart_aquastat": w.stats.differential,
+        "montee_c_min": w.stats.rise_c_min,
+        "cycles_mesures": w.stats.cycles,
+        "conditions_actuelles": m.current_key,
+        "par_condition": w.bins_summary(),
+    }
+
+
+def _water_bin(m: ChauffageMalinManager):
+    w = m.water_learner
+    b = w.bins.get(m.current_key or "")
+    return b if b is not None and b.cycles else w.stats
+
+
 GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
     GlobalDesc(
         key="statut",
@@ -223,6 +247,45 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         unit=UnitOfTime.MINUTES,
         value=lambda m: round(m.boiler.today.boiler_off_s / 60) if m.boiler else None,
         device_class=SensorDeviceClass.DURATION,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="eau_pic_apres_chauffe",
+        name="Eau : pic après chauffe",
+        icon="mdi:thermometer-water",
+        unit=UnitOfTemperature.CELSIUS,
+        value=lambda m: _water_bin(m).peak_temp,
+        attrs=_water_attrs,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="eau_au_redemarrage",
+        name="Eau : au redémarrage du brûleur",
+        icon="mdi:thermometer-chevron-down",
+        unit=UnitOfTemperature.CELSIUS,
+        value=lambda m: _water_bin(m).start_temp,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="eau_ecart_aquastat",
+        name="Eau : écart de l'aquastat",
+        icon="mdi:arrow-expand-vertical",
+        unit=UnitOfTemperature.CELSIUS,
+        value=lambda m: _water_bin(m).differential,
+        device_class=SensorDeviceClass.TEMPERATURE_DELTA
+        if hasattr(SensorDeviceClass, "TEMPERATURE_DELTA")
+        else None,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="eau_max_aujourdhui",
+        name="Eau : maximum aujourd'hui",
+        icon="mdi:thermometer-high",
+        unit=UnitOfTemperature.CELSIUS,
+        value=lambda m: m.water_learner.today_max,
+        device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
     ),
 )

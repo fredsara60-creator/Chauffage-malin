@@ -26,16 +26,18 @@ from .const import (
     CONF_LEARNING_DAYS,
     CONF_LITRES_PER_HOUR,
     CONF_OUTDOOR,
+    CONF_WATER,
     DEFAULT_LEARNING_DAYS,
     DEFAULT_KNOB,
     DEFAULT_LITRES_PER_HOUR,
+    DEFAULT_WATER,
     DOMAIN,
     SAVE_DELAY_S,
     SIGNAL_UPDATED,
     STORAGE_VERSION,
     TICK_SECONDS,
 )
-from .learner import BoilerLearner, RoomLearner, condition_key
+from .learner import BoilerLearner, RoomLearner, WaterLearner, condition_key
 from .planning import next_comfort
 
 _LOGGER = logging.getLogger(__name__)
@@ -58,6 +60,8 @@ class ChauffageMalinManager:
         self.burner: str | None = config.get(CONF_BURNER)
         self.boiler_switch: str | None = config.get(CONF_BOILER_SWITCH)
         self.outdoor: str | None = config.get(CONF_OUTDOOR)
+        self.water: str | None = config.get(CONF_WATER, DEFAULT_WATER) or None
+        self.water_learner = WaterLearner()
         self.litres_per_hour = float(config.get(CONF_LITRES_PER_HOUR, DEFAULT_LITRES_PER_HOUR))
         self.learning_days = int(config.get(CONF_LEARNING_DAYS, DEFAULT_LEARNING_DAYS))
         self.rooms: dict[str, RoomLearner] = {}
@@ -83,6 +87,13 @@ class ChauffageMalinManager:
             self.knob = data.get("knob")
         if self.boiler.today.date != today:
             self.boiler.roll_day(today)
+        self.water_learner = WaterLearner.from_dict(data.get("water"))
+        self.water_learner.roll_day(today)
+        if self.water:
+            self.water_learner.last_temp = self._state_float(self.water)
+            self._unsubs.append(
+                async_track_state_change_event(self.hass, [self.water], self._water_event)
+            )
 
         if self.burner:
             state = self.hass.states.get(self.burner)
@@ -112,10 +123,28 @@ class ChauffageMalinManager:
         if new is None or new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN) or self.boiler is None:
             return
         try:
-            self.boiler.burner_changed(new.last_changed.timestamp(), new.state == STATE_ON)
+            ts = new.last_changed.timestamp()
+            on = new.state == STATE_ON
+            self.boiler.burner_changed(ts, on)
+            if self.water:
+                today = dt_util.now().date().isoformat()
+                key = condition_key(self._state_float(self.outdoor), self.knob)
+                self.water_learner.burner_changed(ts, on, key, today)
         except Exception:  # noqa: BLE001 - ne jamais casser HA pour une statistique
             _LOGGER.exception("Erreur pendant le suivi du brûleur")
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    @callback
+    def _water_event(self, event: Event[EventStateChangedData]) -> None:
+        new = event.data.get("new_state")
+        if new is None or new.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return
+        try:
+            self.water_learner.water_changed(
+                new.last_updated.timestamp(), _float(new.state), dt_util.now().date().isoformat()
+            )
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Erreur pendant le suivi de l'eau")
 
     @callback
     def _tick(self, _now: Any = None) -> None:
@@ -139,6 +168,9 @@ class ChauffageMalinManager:
                 if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                     allowed = st.state == STATE_ON
             self.boiler.tick(TICK_SECONDS, allowed, outdoor)
+        if self.water:
+            self.water_learner.roll_day(today)
+            self.water_learner.tick(now)
 
         key = condition_key(outdoor, self.knob)
         self.current_key = key
@@ -224,6 +256,7 @@ class ChauffageMalinManager:
             "knob": self.knob,
             "rooms": {cid: r.to_dict() for cid, r in self.rooms.items()},
             "boiler": self.boiler.to_dict() if self.boiler else None,
+            "water": self.water_learner.to_dict(),
         }
 
     # -- valeurs exposées --------------------------------------------------
@@ -239,6 +272,9 @@ class ChauffageMalinManager:
         if day <= self.learning_days:
             return f"Observation – jour {day}/{self.learning_days}"
         return "Apprentissage terminé – observation continue"
+
+    def water_now(self) -> float | None:
+        return self._state_float(self.water) if self.water else None
 
     def litres_today(self) -> float | None:
         if self.boiler is None:
