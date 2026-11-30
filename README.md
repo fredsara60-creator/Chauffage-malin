@@ -44,4 +44,13 @@ La sonde est collée au tuyau : elle lit quelques degrés de moins que l'eau et 
 
 - [x] v0.1 — observation et apprentissage
 - [x] v0.1.2 — classement par température extérieure et molette chaudière, lecture des plannings Scheduler, estimation du préchauffage
-- [ ] v0.2 — arrêt anticipé selon l'inertie apprise, préchauffage au plus juste, regroupement des demandes de chauffe, prévisions météo ; interrupteur « mode actif » désactivé par défaut, retour à Versatile seul en cas de problème
+- [x] v0.1.3 — température de l'eau en sortie de chaudière (pic, redémarrage, écart de l'aquastat), par conditions
+- [ ] v0.1.4 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
+- [ ] v0.2 — mode actif, interrupteur désactivé par défaut, retour à Versatile seul en cas de problème :
+  - **regroupement des demandes** : une pièce seule à faible ouverture (ex. une chambre en éco) ne lance pas la chaudière ; elle attend une autre pièce, avec un délai maximum ;
+  - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;
+  - **préchauffage au plus juste** (heure de démarrage idéale par pièce) ;
+  - **ouverture maximale** pour les radiateurs très surdimensionnés (ex. salon ≈ 30 %) ;
+  - consigne selon l'usage réel des pièces et prévisions météo.
+
+Les données de la maison qui a servi à concevoir l'intégration (pièces, radiateurs, observations, repères de consommation) sont dans [docs/maison-de-reference.md](docs/maison-de-reference.md).
