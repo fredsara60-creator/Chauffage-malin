@@ -34,6 +34,24 @@ Avec une sonde posée sur le tuyau de départ (ex. SONOFF SNZB-02LD), l'intégra
 
 La sonde est collée au tuyau : elle lit quelques degrés de moins que l'eau et avec un léger retard, d'où la mesure du pic jusqu'à 6 min après l'arrêt.
 
+## Fiche physique des pièces (v0.1.4)
+
+Chaque pièce a une **fiche** (options de l'intégration → « Fiches des pièces ») : dimensions, murs extérieurs et isolation, fenêtres (taille, vitrage), volets (battants bois, persiennes métalliques, roulants), plafond, radiateurs (dimensions, profondeur, nombre d'éléments, puissance constructeur si connue). Les fiches de la maison de Fred sont fournies par défaut ; elles se corrigent pièce par pièce.
+
+À partir de la fiche, l'intégration calcule, sans rien piloter :
+
+| Capteur | Signification |
+|---|---|
+| Fiche pièce (volume) | volume d'air ; attributs : surface, parois, radiateurs, répartition des pertes |
+| Pertes calculées | W par °C d'écart intérieur/extérieur (parois, ponts thermiques, aération) ; volets fermés la nuit pris en compte |
+| Besoin de chauffage | pertes × (consigne − extérieur), en W |
+| Puissance du radiateur | loi EN 442 à l'eau moyenne du moment (sonde de départ − 5 °C, sinon 60 °C) |
+| Radiateur / besoin à −5 °C | < 1 : insuffisant par grand froid ; > 2 : surdimensionné |
+| Ouverture de vanne utile maximale | % au-delà duquel la vanne apporte plus que le besoin à −5 °C (sert au futur mode actif) |
+| Capacité thermique effective | pertes calculées ÷ coefficient de refroidissement mesuré (kWh/K) : confronte le modèle aux mesures |
+
+Hypothèses (modifiables dans `rooms.py`) : fenêtre double vitrage 2,7 W/m²K, mur isolé 0,5 et non isolé 1,8, plafond sous combles 0,25, +10 % de ponts thermiques, 0,5 renouvellement d'air par heure, volets fermés de 19 h à 8 h, radiateur fonte ≈ 4,5 W par élément et par cm de profondeur à ΔT 50 (valeur prudente).
+
 ## Installation
 
 1. Copier `custom_components/chauffage_malin` dans le dossier `custom_components` de Home Assistant (ou ajouter ce dépôt comme dépôt personnalisé dans la Marketplace / HACS).
@@ -45,7 +63,8 @@ La sonde est collée au tuyau : elle lit quelques degrés de moins que l'eau et 
 - [x] v0.1 — observation et apprentissage
 - [x] v0.1.2 — classement par température extérieure et molette chaudière, lecture des plannings Scheduler, estimation du préchauffage
 - [x] v0.1.3 — température de l'eau en sortie de chaudière (pic, redémarrage, écart de l'aquastat), par conditions
-- [ ] v0.1.4 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
+- [x] v0.1.4 — fiche physique des pièces (pertes, besoin, puissance des radiateurs, capacité thermique)
+- [ ] v0.1.5 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
 - [ ] v0.2 — mode actif, interrupteur désactivé par défaut, retour à Versatile seul en cas de problème :
   - **regroupement des demandes** : une pièce seule à faible ouverture (ex. une chambre en éco) ne lance pas la chaudière ; elle attend une autre pièce, avec un délai maximum ;
   - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;

@@ -10,6 +10,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
+from .rooms import DEFAULT_ROOMS, RoomSpec
 from .const import (
     CONF_BOILER_SWITCH,
     CONF_BURNER,
@@ -17,6 +18,7 @@ from .const import (
     CONF_LEARNING_DAYS,
     CONF_LITRES_PER_HOUR,
     CONF_OUTDOOR,
+    CONF_ROOM_SPECS,
     CONF_WATER,
     DEFAULT_BOILER_SWITCH,
     DEFAULT_BURNER,
@@ -29,7 +31,16 @@ from .const import (
 )
 
 
-def _schema(defaults: dict[str, Any]) -> vol.Schema:
+def _schema(defaults: dict[str, Any], with_rooms: bool = False) -> vol.Schema:
+    fields: dict[Any, Any] = (
+        {
+            vol.Optional(
+                CONF_ROOM_SPECS, default=defaults.get(CONF_ROOM_SPECS) or DEFAULT_ROOMS
+            ): selector.ObjectSelector()
+        }
+        if with_rooms
+        else {}
+    )
     return vol.Schema(
         {
             vol.Required(
@@ -67,6 +78,7 @@ def _schema(defaults: dict[str, Any]) -> vol.Schema:
                     min=3, max=60, step=1, mode=selector.NumberSelectorMode.BOX
                 )
             ),
+            **fields,
         }
     )
 
@@ -91,7 +103,18 @@ class ChauffageMalinOptionsFlow(OptionsFlow):
     """Modifier les entités suivies."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            try:
+                for data in (user_input.get(CONF_ROOM_SPECS) or {}).values():
+                    RoomSpec.from_dict(data)
+            except (TypeError, ValueError, KeyError, AttributeError):
+                errors[CONF_ROOM_SPECS] = "fiche_invalide"
+            else:
+                return self.async_create_entry(data=user_input)
         current = {**self.config_entry.data, **self.config_entry.options}
-        return self.async_show_form(step_id="init", data_schema=_schema(current))
+        if user_input is not None:
+            current = {**current, **user_input}
+        return self.async_show_form(
+            step_id="init", data_schema=_schema(current, with_rooms=True), errors=errors
+        )

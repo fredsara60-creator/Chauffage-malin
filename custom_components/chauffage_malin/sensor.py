@@ -11,7 +11,7 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfTemperature, UnitOfTime, UnitOfVolume
+from homeassistant.const import PERCENTAGE, UnitOfPower, UnitOfTemperature, UnitOfTime, UnitOfVolume
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -77,6 +77,25 @@ class RoomDesc:
     precision: int | None = 2
 
 
+def _calc(m: ChauffageMalinManager, cid: str, key: str) -> Any:
+    calc = m.room_calc(cid)
+    return calc.get(key) if calc else None
+
+
+def _fiche_attrs(r: RoomLearner, m: ChauffageMalinManager, c: str) -> dict[str, Any]:
+    calc = m.room_calc(c)
+    if not calc:
+        return {}
+    out = calc["spec"].to_dict()
+    out["volets_fermes_maintenant"] = calc["volets_fermes"]
+    out["eau_radiateur_utilisee_c"] = calc["eau_radiateur"]
+    out["note"] = (
+        "Estimations de bureau (parois, EN 442) : à corriger dans les options "
+        "de l'intégration avec la fiche constructeur."
+    )
+    return out
+
+
 ROOM_SENSORS: tuple[RoomDesc, ...] = (
     RoomDesc(
         key="vitesse_chauffe",
@@ -119,6 +138,93 @@ ROOM_SENSORS: tuple[RoomDesc, ...] = (
         unit=UNIT_RATE,
         value=lambda r, m, c: r.loss_per_hour(10.0),
         attrs=lambda r, m, c: {"coefficient_k": r.stats.loss_k, "echantillons": r.stats.loss_samples},
+    ),
+    RoomDesc(
+        key="fiche_piece",
+        name="Fiche pièce (volume)",
+        icon="mdi:floor-plan",
+        unit="m³",
+        state_class=None,
+        precision=1,
+        value=lambda r, m, c: round(m.spec(c).volume_m3, 1) if m.spec(c) else None,
+        attrs=_fiche_attrs,
+    ),
+    RoomDesc(
+        key="pertes_modele",
+        name="Pertes calculées",
+        icon="mdi:home-export-outline",
+        unit="W/°C",
+        precision=1,
+        value=lambda r, m, c: _calc(m, c, "pertes"),
+        attrs=lambda r, m, c: {
+            "repartition_pct": (
+                m.spec(c).pertes_repartition((m.room_calc(c) or {}).get("volets_fermes", False))
+                if m.spec(c)
+                else None
+            ),
+            "pertes_apprises_k_par_h": r.stats.loss_k,
+        },
+    ),
+    RoomDesc(
+        key="besoin_chauffage",
+        name="Besoin de chauffage",
+        icon="mdi:fire-circle",
+        unit=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        precision=0,
+        value=lambda r, m, c: _calc(m, c, "besoin_w"),
+        attrs=lambda r, m, c: {"note": "pertes × (consigne − extérieur), volets pris en compte"},
+    ),
+    RoomDesc(
+        key="puissance_radiateur",
+        name="Puissance du radiateur",
+        icon="mdi:radiator",
+        unit=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        precision=0,
+        value=lambda r, m, c: _calc(m, c, "puissance_w"),
+        attrs=lambda r, m, c: {
+            "eau_moyenne_utilisee_c": m.radiator_water(),
+            "note": "Puissance possible vanne grande ouverte, pas la chaleur donnée en ce moment.",
+        },
+    ),
+    RoomDesc(
+        key="surdimensionnement",
+        name="Radiateur / besoin à −5 °C",
+        icon="mdi:scale-balance",
+        unit="×",
+        precision=1,
+        value=lambda r, m, c: _calc(m, c, "surdimensionnement"),
+        attrs=lambda r, m, c: {"lecture": "< 1 : insuffisant par grand froid ; 1 à 1,5 : juste ; > 2 : surdimensionné"},
+    ),
+    RoomDesc(
+        key="ouverture_utile_max",
+        name="Ouverture de vanne utile maximale",
+        icon="mdi:valve",
+        unit=PERCENTAGE,
+        precision=0,
+        value=lambda r, m, c: _calc(m, c, "ouverture_utile_max"),
+        attrs=lambda r, m, c: {
+            "note": "Indicatif (observation seule) : au-delà, la vanne apporte plus que le besoin à −5 °C ; "
+            "sert au futur mode actif."
+        },
+    ),
+    RoomDesc(
+        key="capacite_thermique",
+        name="Capacité thermique effective",
+        icon="mdi:weight",
+        unit="kWh/K",
+        precision=2,
+        value=lambda r, m, c: (
+            m.spec(c).capacite_thermique_kwh_k(r.stats.loss_k) if m.spec(c) else None
+        ),
+        attrs=lambda r, m, c: {
+            "methode": "pertes calculées ÷ coefficient de refroidissement mesuré",
+            "masse_radiateurs_kwh_par_degre": (
+                round(m.spec(c).masse_radiateurs_wh_k / 1000, 3) if m.spec(c) else None
+            ),
+            "echantillons_refroidissement": r.stats.loss_samples,
+        },
     ),
     RoomDesc(
         key="prochain_confort",

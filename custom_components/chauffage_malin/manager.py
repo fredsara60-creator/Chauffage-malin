@@ -26,6 +26,7 @@ from .const import (
     CONF_LEARNING_DAYS,
     CONF_LITRES_PER_HOUR,
     CONF_OUTDOOR,
+    CONF_ROOM_SPECS,
     CONF_WATER,
     DEFAULT_LEARNING_DAYS,
     DEFAULT_KNOB,
@@ -39,6 +40,7 @@ from .const import (
 )
 from .learner import BoilerLearner, RoomLearner, WaterLearner, condition_key
 from .planning import next_comfort
+from .rooms import EAU_PAR_DEFAUT, RoomSpec, load_specs
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -65,6 +67,7 @@ class ChauffageMalinManager:
         self.litres_per_hour = float(config.get(CONF_LITRES_PER_HOUR, DEFAULT_LITRES_PER_HOUR))
         self.learning_days = int(config.get(CONF_LEARNING_DAYS, DEFAULT_LEARNING_DAYS))
         self.rooms: dict[str, RoomLearner] = {}
+        self.specs: dict[str, RoomSpec] = load_specs(config.get(CONF_ROOM_SPECS))
         self.boiler: BoilerLearner | None = None
         self.first_seen: float | None = None
         self.knob: float | None = DEFAULT_KNOB
@@ -239,6 +242,51 @@ class ChauffageMalinManager:
         self.knob = value
         self._schedule_save()
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+
+    # -- fiches pièces (physique) -------------------------------------------
+    def spec(self, cid: str) -> RoomSpec | None:
+        return self.specs.get(cid)
+
+    def radiator_water(self) -> float:
+        """Eau moyenne dans les radiateurs (°C).
+
+        Avec la sonde de départ chaudière : lecture − 5 °C (le retour est plus
+        froid et la sonde est collée au tuyau) ; sans sonde ou hors plage : 60 °C.
+        """
+        w = self.water_now()
+        if w is not None and 30 <= w <= 95:
+            return round(w - 5.0, 1)
+        return EAU_PAR_DEFAUT
+
+    def room_calc(self, cid: str) -> dict[str, Any] | None:
+        """Calculs physiques d'une pièce à l'instant présent (aucune commande)."""
+        spec = self.specs.get(cid)
+        st = self.hass.states.get(cid)
+        if spec is None or st is None:
+            return None
+        attrs = st.attributes
+        temp = _float(attrs.get("current_temperature"))
+        target = _float(attrs.get("temperature"))
+        presets = attrs.get("preset_temperatures") or {}
+        comfort = _float(presets.get("comfort_temp")) or target
+        outdoor = self._state_float(self.outdoor)
+        closed = spec.volets_fermes_maintenant(dt_util.now().hour)
+        water = self.radiator_water()
+        out: dict[str, Any] = {
+            "spec": spec,
+            "volets_fermes": closed,
+            "eau_radiateur": water,
+            "pertes": spec.pertes_w_k(closed),
+        }
+        if target is not None and outdoor is not None:
+            out["besoin_w"] = spec.besoin_w(target, outdoor, closed)
+        if temp is not None:
+            out["puissance_w"] = spec.puissance_radiateurs(water, temp)
+        if comfort is not None:
+            out["surdimensionnement"] = spec.surdimensionnement(comfort)
+            out["ouverture_utile_max"] = spec.ouverture_utile_max(comfort)
+        return out
 
     # -- outils ------------------------------------------------------------
     def _state_float(self, entity_id: str | None) -> float | None:

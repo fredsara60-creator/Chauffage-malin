@@ -1,7 +1,7 @@
 """Constantes de Chauffage Malin."""
 
 DOMAIN = "chauffage_malin"
-VERSION = "0.1.3"
+VERSION = "0.1.4"
 
 CONF_CLIMATES = "climates"
 CONF_BURNER = "burner_entity"
@@ -10,6 +10,7 @@ CONF_OUTDOOR = "outdoor_entity"
 CONF_LITRES_PER_HOUR = "litres_per_hour"
 CONF_LEARNING_DAYS = "learning_days"
 CONF_WATER = "water_entity"
+CONF_ROOM_SPECS = "room_specs"
 
 DEFAULT_CLIMATES = [
     "climate.salon",
