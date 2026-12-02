@@ -70,6 +70,8 @@ Hypothèses (modifiables dans `rooms.py`) : fenêtre double vitrage 2,7 W/m²K, 
   - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;
   - **préchauffage au plus juste** (heure de démarrage idéale par pièce) ;
   - **ouverture maximale** pour les radiateurs très surdimensionnés (ex. salon ≈ 30 %) ;
+  - **utilisation de la chaleur résiduelle** : quand l'eau est encore chaude (seuil à apprendre, environ 45-50 °C) et qu'une pièce passe juste sous son seuil de redémarrage, on ouvre sa vanne sans autoriser le brûleur ; le brûleur n'est autorisé que si l'eau descend trop bas, si la pièce ne monte pas ou si plusieurs pièces demandent ;
+  - **molette chaudière selon le froid** : tester la position 0 par grand froid (moins de redémarrages ?) en comparant, à même température extérieure, nombre de démarrages et litres par jour ;
   - consigne selon l'usage réel des pièces et prévisions météo.
 
 Les données de la maison qui a servi à concevoir l'intégration (pièces, radiateurs, observations, repères de consommation) sont dans [docs/maison-de-reference.md](docs/maison-de-reference.md).
