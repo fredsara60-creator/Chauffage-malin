@@ -242,8 +242,22 @@ class ChauffageMalinManager:
                 allowed = st.state == STATE_ON
         startup = now - self.started_at < STARTUP_GRACE_S
         self.sim.tick(
-            views, burner_on, allowed, startup, today, water=self.water_now(), dt=TICK_SECONDS
+            views,
+            burner_on,
+            allowed,
+            startup,
+            today,
+            water=self.water_now(),
+            dt=TICK_SECONDS,
+            restart_temp=self.water_restart_temp(),
         )
+
+    def water_restart_temp(self) -> float | None:
+        """Température d'eau apprise à laquelle l'aquastat relance le brûleur."""
+        w = self.water_learner
+        b = w.bins.get(self.current_key or "")
+        stats = b if b is not None and b.cycles else w.stats
+        return stats.start_temp if stats.cycles else None
 
     def sim_litres(self, seconds: float) -> float:
         return round(seconds / 3600 * self.litres_per_hour, 2)

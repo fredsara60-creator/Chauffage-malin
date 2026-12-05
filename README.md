@@ -67,7 +67,7 @@ Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel
 | Simulation : décision | ce que ferait la règle en ce moment, en clair |
 | Simulation : chaleur résiduelle aujourd'hui | minutes où l'eau encore chaude aurait suffi, brûleur arrêté (v0.1.6) |
 
-**Chaleur résiduelle (v0.1.6)** : sur l'installation de référence, le circulateur tourne même quand le Shelly (autorisation chaudière) est coupé. Quand une relance n'est pas justifiée et que l'eau de départ est encore à 50 °C ou plus (seuil à affiner avec la sonde), la règle ouvrirait les vannes des pièces en demande **sans autoriser le brûleur** : la pièce est chauffée par l'eau déjà chaude, gratuitement. Ces relances sont comptées à part (« évitable (chaleur résiduelle) »).
+**Chaleur résiduelle (v0.1.6)** : sur l'installation de référence, le circulateur tourne même quand le Shelly (autorisation chaudière) est coupé. Quand une relance n'est pas justifiée et que l'eau de départ est encore à 50 °C ou plus (seuil à affiner avec la sonde), la règle ouvrirait les vannes des pièces en demande **sans autoriser le brûleur** : la pièce est chauffée par l'eau déjà chaude, gratuitement. Ces relances sont comptées à part (« évitable (chaleur résiduelle) »). La sonde d'eau apprend aussi **à quelle température l'aquastat relance le brûleur** quand le Shelly est autorisé (« Eau : au redémarrage du brûleur ») : pendant la chaleur résiduelle, le futur mode actif gardera le Shelly coupé pour que l'eau puisse descendre sous cette température sans redémarrage intempestif. Chaque redémarrage réel note l'eau au départ et la température apprise.
 
 ## Installation
 

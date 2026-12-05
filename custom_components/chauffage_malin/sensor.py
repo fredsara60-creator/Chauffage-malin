@@ -456,6 +456,8 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         attrs=lambda m: {
             "relances_evitees": m.sim.today.residuelle,
             "eau_min": RESIDUAL_MIN_WATER,
+            "eau_actuelle": m.water_now(),
+            "redemarrage_aquastat_appris": m.water_restart_temp(),
             "note": "Minutes où l'eau encore chaude aurait suffi à chauffer les pièces en demande, "
             "brûleur arrêté (le circulateur tourne même Shelly coupé).",
         },

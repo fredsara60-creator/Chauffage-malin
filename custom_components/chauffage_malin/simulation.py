@@ -15,6 +15,12 @@ l'eau de départ est encore chaude (≥ RESIDUAL_MIN_WATER), la règle ouvrirait
 les vannes des pièces en demande SANS autoriser le brûleur : la pièce est
 chauffée par l'eau déjà chaude, gratuitement.
 
+Température de redémarrage (v0.1.6) : la sonde d'eau apprend à quelle
+température l'aquastat relance le brûleur quand le Shelly est autorisé. Pendant
+la chaleur résiduelle, si l'eau approche de cette température, le Shelly doit
+rester coupé, sinon c'est un redémarrage intempestif. Chaque redémarrage réel
+note l'eau au départ pour comparer.
+
 À chaque redémarrage réel du brûleur (marche ≥ 30 s), la simulation dit si la
 règle l'aurait évité, et compte les minutes et litres correspondants.
 Ce module ne dépend pas de Home Assistant (testable seul).
@@ -97,6 +103,7 @@ def decide(
     boiler_allowed: bool | None,
     startup: bool,
     water: float | None = None,
+    restart_temp: float | None = None,
 ) -> Decision:
     """Ce que ferait la règle d'anticipation à cet instant."""
     if startup:
@@ -131,10 +138,16 @@ def decide(
         for r in demanding
     )
     if water is not None and water >= RESIDUAL_MIN_WATER:
+        extra = ""
+        if restart_temp is not None:
+            extra = (
+                f" ; l'aquastat relancerait le brûleur sous ≈ {_fmt(restart_temp)} °C"
+                " si le Shelly restait autorisé : le garder coupé"
+            )
         return Decision(
             RESIDUAL,
             False,
-            f"Chaleur résiduelle (eau {_fmt(water)} °C) : vannes ouvertes sans brûleur : {names}",
+            f"Chaleur résiduelle (eau {_fmt(water)} °C) : vannes ouvertes sans brûleur : {names}{extra}",
         )
     return Decision(AVOIDABLE, False, f"Relance évitable : {names}")
 
@@ -184,6 +197,9 @@ class Simulator:
         self._run_start: float | None = None
         self._run_decision: Decision | None = None
         self._run_time: str = ""
+        self._run_water: float | None = None
+        self.water: float | None = None
+        self.restart_temp: float | None = None
 
     # -- jours ----------------------------------------------------------------
     def roll_day(self, date: str) -> None:
@@ -203,12 +219,15 @@ class Simulator:
         date: str,
         water: float | None = None,
         dt: float = 0.0,
+        restart_temp: float | None = None,
     ) -> Decision:
         self.roll_day(date)
+        self.water = water
+        self.restart_temp = restart_temp
         self.thresholds = {
             r.name: room_threshold(r.inertia, r.inertia_samples) for r in rooms
         }
-        self.decision = decide(rooms, burner_on, boiler_allowed, startup, water)
+        self.decision = decide(rooms, burner_on, boiler_allowed, startup, water, restart_temp)
         if self.decision.code == RESIDUAL:
             self.today.residuel_s += dt
         if self.decision.code in (AVOIDABLE, RESIDUAL):
@@ -226,6 +245,7 @@ class Simulator:
                 self._run_start = now
                 self._run_decision = self.decision
                 self._run_time = local_time
+                self._run_water = self.water
             return
         if self._run_start is None:
             return
@@ -254,6 +274,8 @@ class Simulator:
                 "heure": self._run_time,
                 "duree_min": round(dur / 60, 1),
                 "verdict": verdict,
+                "eau_au_depart": self._run_water,
+                "redemarrage_appris": self.restart_temp,
                 "raison": decision.reason if decision else "aucune décision encore",
             }
         )
