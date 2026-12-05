@@ -22,6 +22,7 @@ from . import ChauffageMalinConfigEntry
 from .const import DOMAIN, SIGNAL_UPDATED, VERSION
 from .learner import RoomLearner
 from .manager import ChauffageMalinManager
+from .simulation import RESIDUAL_MIN_WATER
 
 UNIT_RATE = "°C/h"
 
@@ -308,6 +309,8 @@ def _sim_history(m: ChauffageMalinManager) -> list[dict[str, Any]]:
                 "evitables": d.get("evitables"),
                 "justifiees": d.get("justifiees"),
                 "fioul_evitable_l": m.sim_litres(d.get("evitables_s") or 0),
+                "chaleur_residuelle": d.get("residuelle", 0),
+                "minutes_chaleur_residuelle": round((d.get("residuel_s") or 0) / 60, 1),
                 "ecart_max": d.get("ecart_max"),
             }
         )
@@ -326,12 +329,17 @@ def _sim_attrs(m: ChauffageMalinManager) -> dict[str, Any]:
         "minutes_evitables": round(d.evitables_s / 60, 1),
         "fioul_evitable_l": m.sim_litres(d.evitables_s),
         "ecart_max_si_bloque": d.ecart_max,
+        "relances_evitees_chaleur_residuelle": d.residuelle,
+        "minutes_chaleur_residuelle": round(d.residuel_s / 60, 1),
+        "eau_min_chaleur_residuelle": RESIDUAL_MIN_WATER,
         "seuil_par_piece": m.sim.thresholds,
         "derniers_redemarrages": list(reversed(m.sim.events)),
         "historique": _sim_history(m),
         "note": "Simulation seulement : rien n'est piloté. Règle : brûleur arrêté, on ne relance "
         "que si une pièce en demande est plus loin de sa consigne que son seuil "
-        "(0,7 °C minimum, ou son inertie apprise, plafonnée à 2 °C) ; pièce < 15 °C : relance toujours.",
+        "(0,7 °C minimum, ou son inertie apprise, plafonnée à 2 °C) ; pièce < 15 °C : relance toujours. "
+        "Si la relance n'est pas justifiée et que l'eau est encore chaude, les vannes s'ouvriraient sans "
+        "brûleur (le circulateur tourne même Shelly coupé).",
     }
 
 
@@ -437,6 +445,20 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         icon="mdi:barrel",
         unit=UnitOfVolume.LITERS,
         value=lambda m: m.sim_litres(m.sim.today.evitables_s),
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="sim_chaleur_residuelle",
+        name="Simulation : chaleur résiduelle aujourd'hui",
+        icon="mdi:radiator",
+        unit=UnitOfTime.MINUTES,
+        value=lambda m: round(m.sim.today.residuel_s / 60, 1),
+        attrs=lambda m: {
+            "relances_evitees": m.sim.today.residuelle,
+            "eau_min": RESIDUAL_MIN_WATER,
+            "note": "Minutes où l'eau encore chaude aurait suffi à chauffer les pièces en demande, "
+            "brûleur arrêté (le circulateur tourne même Shelly coupé).",
+        },
         state_class=SensorStateClass.MEASUREMENT,
     ),
     GlobalDesc(

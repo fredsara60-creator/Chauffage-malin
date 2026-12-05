@@ -9,6 +9,12 @@ Règle validée par Fred le 5/12 :
 - donnée manquante → on laisserait faire Versatile ;
 - juste après un démarrage de Home Assistant → Versatile seul.
 
+Chaleur résiduelle (v0.1.6) : le circulateur tourne même quand le Shelly est
+coupé (constaté par Fred le 5/12). Si la relance n'est pas justifiée et que
+l'eau de départ est encore chaude (≥ RESIDUAL_MIN_WATER), la règle ouvrirait
+les vannes des pièces en demande SANS autoriser le brûleur : la pièce est
+chauffée par l'eau déjà chaude, gratuitement.
+
 À chaque redémarrage réel du brûleur (marche ≥ 30 s), la simulation dit si la
 règle l'aurait évité, et compte les minutes et litres correspondants.
 Ce module ne dépend pas de Home Assistant (testable seul).
@@ -24,6 +30,7 @@ GAP_CAP = 2.0  # °C : plafond du seuil tiré de l'inertie apprise
 URGENCY_TEMP = 15.0  # °C : sous cette température, on relance toujours
 MIN_INERTIA_SAMPLES = 3  # mesures d'inertie nécessaires pour s'y fier
 STARTUP_GRACE_S = 10 * 60  # après un démarrage de HA : Versatile seul
+RESIDUAL_MIN_WATER = 50.0  # °C : eau de départ assez chaude pour chauffer sans brûleur (à affiner)
 MIN_RUN_S = 30  # en dessous : préchauffage fioul, pas une vraie marche
 HISTORY_DAYS = 30
 MAX_EVENTS = 15
@@ -37,8 +44,9 @@ MISSING = "donnee_manquante"
 URGENCY = "urgence"
 JUSTIFIED = "relance_justifiee"
 AVOIDABLE = "relance_evitable"
+RESIDUAL = "chaleur_residuelle"
 
-AVOIDABLE_CODES = (AVOIDABLE, NO_DEMAND)
+AVOIDABLE_CODES = (AVOIDABLE, NO_DEMAND, RESIDUAL)
 JUSTIFIED_CODES = (JUSTIFIED, URGENCY, MISSING)
 
 
@@ -88,6 +96,7 @@ def decide(
     burner_on: bool,
     boiler_allowed: bool | None,
     startup: bool,
+    water: float | None = None,
 ) -> Decision:
     """Ce que ferait la règle d'anticipation à cet instant."""
     if startup:
@@ -121,6 +130,12 @@ def decide(
         f"{r.name} −{_fmt(max(r.gap, 0))} (seuil {_fmt(room_threshold(r.inertia, r.inertia_samples))})"
         for r in demanding
     )
+    if water is not None and water >= RESIDUAL_MIN_WATER:
+        return Decision(
+            RESIDUAL,
+            False,
+            f"Chaleur résiduelle (eau {_fmt(water)} °C) : vannes ouvertes sans brûleur : {names}",
+        )
     return Decision(AVOIDABLE, False, f"Relance évitable : {names}")
 
 
@@ -131,6 +146,8 @@ class SimDay:
     justifiees: int = 0
     evitables: int = 0
     evitables_s: float = 0.0
+    residuelle: int = 0  # relances évitées grâce à l'eau encore chaude
+    residuel_s: float = 0.0  # temps où la chaleur résiduelle aurait servi
     ecart_max: dict[str, float] = field(default_factory=dict)
 
     @classmethod
@@ -144,6 +161,8 @@ class SimDay:
             justifiees=int(data.get("justifiees", 0)),
             evitables=int(data.get("evitables", 0)),
             evitables_s=float(data.get("evitables_s", 0.0)),
+            residuelle=int(data.get("residuelle", 0)),
+            residuel_s=float(data.get("residuel_s", 0.0)),
             ecart_max=dict(data.get("ecart_max") or {}),
         )
 
@@ -182,13 +201,17 @@ class Simulator:
         boiler_allowed: bool | None,
         startup: bool,
         date: str,
+        water: float | None = None,
+        dt: float = 0.0,
     ) -> Decision:
         self.roll_day(date)
         self.thresholds = {
             r.name: room_threshold(r.inertia, r.inertia_samples) for r in rooms
         }
-        self.decision = decide(rooms, burner_on, boiler_allowed, startup)
-        if self.decision.code == AVOIDABLE:
+        self.decision = decide(rooms, burner_on, boiler_allowed, startup, water)
+        if self.decision.code == RESIDUAL:
+            self.today.residuel_s += dt
+        if self.decision.code in (AVOIDABLE, RESIDUAL):
             # Écart que la pièce garderait si la relance était bloquée maintenant
             for r in rooms:
                 if r.demanding and r.gap is not None and r.gap > 0:
@@ -218,6 +241,9 @@ class Simulator:
             self.today.evitables += 1
             self.today.evitables_s += dur
             verdict = "évitable"
+            if code == RESIDUAL:
+                self.today.residuelle += 1
+                verdict = "évitable (chaleur résiduelle)"
         elif code in JUSTIFIED_CODES:
             self.today.justifiees += 1
             verdict = "justifiée"

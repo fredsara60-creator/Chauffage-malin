@@ -1,7 +1,8 @@
 """Gestionnaire : relie Home Assistant au module d'apprentissage.
 
 Mode observation : ce gestionnaire lit des états, il n'appelle aucun service.
-La simulation de la règle d'anticipation (v0.1.5) ne pilote rien non plus.
+La simulation de la règle d'anticipation (v0.1.5) et de la chaleur résiduelle
+(v0.1.6) ne pilote rien non plus.
 """
 
 from __future__ import annotations
@@ -240,7 +241,9 @@ class ChauffageMalinManager:
             if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                 allowed = st.state == STATE_ON
         startup = now - self.started_at < STARTUP_GRACE_S
-        self.sim.tick(views, burner_on, allowed, startup, today)
+        self.sim.tick(
+            views, burner_on, allowed, startup, today, water=self.water_now(), dt=TICK_SECONDS
+        )
 
     def sim_litres(self, seconds: float) -> float:
         return round(seconds / 3600 * self.litres_per_hour, 2)

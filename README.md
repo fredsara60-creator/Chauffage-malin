@@ -65,6 +65,9 @@ Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel
 | Simulation : relances évitables aujourd'hui | redémarrages (≥ 30 s) que la règle aurait évités ; attributs : décision actuelle, relances justifiées, minutes et litres évitables, écart maximal qu'aurait gardé chaque pièce, seuil par pièce, derniers redémarrages, historique |
 | Simulation : fioul évitable aujourd'hui | litres correspondant aux marches évitables |
 | Simulation : décision | ce que ferait la règle en ce moment, en clair |
+| Simulation : chaleur résiduelle aujourd'hui | minutes où l'eau encore chaude aurait suffi, brûleur arrêté (v0.1.6) |
+
+**Chaleur résiduelle (v0.1.6)** : sur l'installation de référence, le circulateur tourne même quand le Shelly (autorisation chaudière) est coupé. Quand une relance n'est pas justifiée et que l'eau de départ est encore à 50 °C ou plus (seuil à affiner avec la sonde), la règle ouvrirait les vannes des pièces en demande **sans autoriser le brûleur** : la pièce est chauffée par l'eau déjà chaude, gratuitement. Ces relances sont comptées à part (« évitable (chaleur résiduelle) »).
 
 ## Installation
 
@@ -79,7 +82,8 @@ Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel
 - [x] v0.1.3 — température de l'eau en sortie de chaudière (pic, redémarrage, écart de l'aquastat), par conditions
 - [x] v0.1.4 — fiche physique des pièces (pertes, besoin, puissance des radiateurs, capacité thermique)
 - [x] v0.1.5 — simulation de la règle d'anticipation (relances évitables, sans piloter)
-- [ ] v0.1.6 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
+- [x] v0.1.6 — simulation de la chaleur résiduelle (eau encore chaude, vannes ouvertes sans brûleur)
+- [ ] v0.1.7 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
 - [ ] v0.2 — mode actif, interrupteur désactivé par défaut, retour à Versatile seul en cas de problème :
   - **regroupement des demandes** : une pièce seule à faible ouverture (ex. une chambre en éco) ne lance pas la chaudière ; elle attend une autre pièce, avec un délai maximum ;
   - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;

@@ -36,3 +36,7 @@ Elles servent à concevoir la v0.2 (mode actif). Les puissances sont des **estim
 - Avant optimisation (22–27/11) : ≈ 25 démarrages/jour, 3,6 min par marche, ≈ 6,4 L/jour à ≈ 7 °C dehors.
 - Saison 2025-26 (sans domotique) : ≈ 1000 L de novembre à fin mars, soit ≈ 0,65 L par degré-jour (base 18, estimation).
 - Objectif : ≈ 0,55 L par degré-jour (−15 %).
+
+## Circulateur
+
+- Le circulateur tourne même quand le Shelly (autorisation chaudière, contact T1-T2) est coupé (constaté par Fred le 5/12/2026). Conséquences : une vanne ouverte reçoit l'eau encore chaude sans que le brûleur redémarre (chaleur résiduelle utilisable) ; la chaudière se refroidit aussi la nuit par le radiateur toujours ouvert de la salle de bain des enfants (eau à ≈ 19 °C au matin).
