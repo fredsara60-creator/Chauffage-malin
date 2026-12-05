@@ -1,0 +1,253 @@
+"""Simulation de la règle d'anticipation (v0.1.5) — ne pilote RIEN.
+
+Règle validée par Fred le 5/12 :
+- brûleur en marche : toutes les pièces en demande profitent de l'eau chaude ;
+- brûleur arrêté : on ne relancerait que si au moins une pièce en demande est
+  plus loin de sa consigne que son seuil (0,7 °C minimum, ou l'inertie apprise
+  de la pièce si elle est plus grande : la fonte finit le travail) ;
+- une pièce sous 15 °C relance toujours (urgence) ;
+- donnée manquante → on laisserait faire Versatile ;
+- juste après un démarrage de Home Assistant → Versatile seul.
+
+À chaque redémarrage réel du brûleur (marche ≥ 30 s), la simulation dit si la
+règle l'aurait évité, et compte les minutes et litres correspondants.
+Ce module ne dépend pas de Home Assistant (testable seul).
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any
+
+GAP_MIN = 0.7  # °C : en dessous, on ne rallume pas pour une pièce
+GAP_CAP = 2.0  # °C : plafond du seuil tiré de l'inertie apprise
+URGENCY_TEMP = 15.0  # °C : sous cette température, on relance toujours
+MIN_INERTIA_SAMPLES = 3  # mesures d'inertie nécessaires pour s'y fier
+STARTUP_GRACE_S = 10 * 60  # après un démarrage de HA : Versatile seul
+MIN_RUN_S = 30  # en dessous : préchauffage fioul, pas une vraie marche
+HISTORY_DAYS = 30
+MAX_EVENTS = 15
+
+# Codes de décision
+BURNER_ON = "bruleur_en_marche"
+BOILER_OFF = "chaudiere_coupee"
+STARTUP = "demarrage_ha"
+NO_DEMAND = "aucune_demande"
+MISSING = "donnee_manquante"
+URGENCY = "urgence"
+JUSTIFIED = "relance_justifiee"
+AVOIDABLE = "relance_evitable"
+
+AVOIDABLE_CODES = (AVOIDABLE, NO_DEMAND)
+JUSTIFIED_CODES = (JUSTIFIED, URGENCY, MISSING)
+
+
+@dataclass
+class RoomView:
+    """Ce que la simulation voit d'une pièce à un instant donné."""
+
+    cid: str
+    name: str
+    temp: float | None
+    target: float | None
+    valve: float | None
+    inertia: float | None = None
+    inertia_samples: int = 0
+
+    @property
+    def demanding(self) -> bool:
+        return (self.valve or 0) > 0
+
+    @property
+    def gap(self) -> float | None:
+        if self.temp is None or self.target is None:
+            return None
+        return round(self.target - self.temp, 2)
+
+
+def room_threshold(inertia: float | None, samples: int) -> float:
+    """Écart minimal pour qu'une pièce justifie une relance."""
+    if inertia is None or samples < MIN_INERTIA_SAMPLES:
+        return GAP_MIN
+    return round(min(max(GAP_MIN, inertia), GAP_CAP), 2)
+
+
+@dataclass
+class Decision:
+    code: str
+    would_allow: bool | None  # None : la simulation ne décide pas (Versatile seul)
+    reason: str
+
+
+def _fmt(x: float) -> str:
+    return f"{x:.1f}".replace(".", ",")
+
+
+def decide(
+    rooms: list[RoomView],
+    burner_on: bool,
+    boiler_allowed: bool | None,
+    startup: bool,
+) -> Decision:
+    """Ce que ferait la règle d'anticipation à cet instant."""
+    if startup:
+        return Decision(STARTUP, None, "Démarrage de Home Assistant : Versatile seul")
+    if burner_on:
+        return Decision(BURNER_ON, True, "Brûleur en marche : les pièces en demande en profitent")
+    if boiler_allowed is False:
+        return Decision(BOILER_OFF, None, "Chaudière non autorisée : aucun redémarrage possible")
+
+    cold = [r for r in rooms if r.temp is not None and r.temp < URGENCY_TEMP]
+    if cold:
+        names = ", ".join(f"{r.name} {_fmt(r.temp)} °C" for r in cold)
+        return Decision(URGENCY, True, f"Urgence (< {_fmt(URGENCY_TEMP)} °C) : {names}")
+
+    demanding = [r for r in rooms if r.demanding]
+    if not demanding:
+        return Decision(NO_DEMAND, False, "Aucune pièce en demande")
+
+    if any(r.gap is None for r in demanding):
+        return Decision(MISSING, True, "Température ou consigne inconnue : on laisserait Versatile")
+
+    big = [r for r in demanding if r.gap > room_threshold(r.inertia, r.inertia_samples)]
+    if big:
+        names = ", ".join(
+            f"{r.name} −{_fmt(r.gap)} (seuil {_fmt(room_threshold(r.inertia, r.inertia_samples))})"
+            for r in big
+        )
+        return Decision(JUSTIFIED, True, f"Relance justifiée : {names}")
+
+    names = ", ".join(
+        f"{r.name} −{_fmt(max(r.gap, 0))} (seuil {_fmt(room_threshold(r.inertia, r.inertia_samples))})"
+        for r in demanding
+    )
+    return Decision(AVOIDABLE, False, f"Relance évitable : {names}")
+
+
+@dataclass
+class SimDay:
+    date: str
+    relances: int = 0
+    justifiees: int = 0
+    evitables: int = 0
+    evitables_s: float = 0.0
+    ecart_max: dict[str, float] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, data: dict[str, Any] | None, date: str) -> SimDay:
+        data = data or {}
+        if data.get("date") != date:
+            return cls(date=date)
+        return cls(
+            date=date,
+            relances=int(data.get("relances", 0)),
+            justifiees=int(data.get("justifiees", 0)),
+            evitables=int(data.get("evitables", 0)),
+            evitables_s=float(data.get("evitables_s", 0.0)),
+            ecart_max=dict(data.get("ecart_max") or {}),
+        )
+
+
+class Simulator:
+    """Compare chaque redémarrage réel du brûleur à la règle d'anticipation."""
+
+    def __init__(
+        self,
+        today: SimDay,
+        history: list[dict[str, Any]] | None = None,
+        events: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.today = today
+        self.history: list[dict[str, Any]] = list(history or [])
+        self.events: list[dict[str, Any]] = list(events or [])
+        self.decision: Decision | None = None
+        self.thresholds: dict[str, float] = {}
+        self._run_start: float | None = None
+        self._run_decision: Decision | None = None
+        self._run_time: str = ""
+
+    # -- jours ----------------------------------------------------------------
+    def roll_day(self, date: str) -> None:
+        if self.today.date == date:
+            return
+        self.history.append(asdict(self.today))
+        self.history = self.history[-HISTORY_DAYS:]
+        self.today = SimDay(date=date)
+
+    # -- entrées --------------------------------------------------------------
+    def tick(
+        self,
+        rooms: list[RoomView],
+        burner_on: bool,
+        boiler_allowed: bool | None,
+        startup: bool,
+        date: str,
+    ) -> Decision:
+        self.roll_day(date)
+        self.thresholds = {
+            r.name: room_threshold(r.inertia, r.inertia_samples) for r in rooms
+        }
+        self.decision = decide(rooms, burner_on, boiler_allowed, startup)
+        if self.decision.code == AVOIDABLE:
+            # Écart que la pièce garderait si la relance était bloquée maintenant
+            for r in rooms:
+                if r.demanding and r.gap is not None and r.gap > 0:
+                    old = self.today.ecart_max.get(r.name, 0.0)
+                    self.today.ecart_max[r.name] = round(max(old, r.gap), 2)
+        return self.decision
+
+    def burner_changed(self, now: float, on: bool, date: str, local_time: str = "") -> None:
+        self.roll_day(date)
+        if on:
+            if self._run_start is None:
+                self._run_start = now
+                self._run_decision = self.decision
+                self._run_time = local_time
+            return
+        if self._run_start is None:
+            return
+        dur = now - self._run_start
+        decision = self._run_decision
+        self._run_start = None
+        self._run_decision = None
+        if dur < MIN_RUN_S:
+            return
+        self.today.relances += 1
+        code = decision.code if decision else None
+        if code in AVOIDABLE_CODES:
+            self.today.evitables += 1
+            self.today.evitables_s += dur
+            verdict = "évitable"
+        elif code in JUSTIFIED_CODES:
+            self.today.justifiees += 1
+            verdict = "justifiée"
+        else:
+            verdict = "non classée"
+        self.events.append(
+            {
+                "heure": self._run_time,
+                "duree_min": round(dur / 60, 1),
+                "verdict": verdict,
+                "raison": decision.reason if decision else "aucune décision encore",
+            }
+        )
+        self.events = self.events[-MAX_EVENTS:]
+
+    # -- sauvegarde -----------------------------------------------------------
+    def to_dict(self) -> dict[str, Any]:
+        return {"today": asdict(self.today), "history": self.history, "events": self.events}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None, date: str) -> Simulator:
+        data = data or {}
+        today_data = data.get("today")
+        sim = cls(
+            SimDay.load(today_data, date),
+            history=data.get("history"),
+            events=data.get("events"),
+        )
+        # Journée sauvegardée d'une autre date : on l'archive au lieu de la perdre
+        if today_data and today_data.get("date") and today_data.get("date") != date:
+            sim.history.append(asdict(SimDay.load(today_data, today_data["date"])))
+            sim.history = sim.history[-HISTORY_DAYS:]
+        return sim

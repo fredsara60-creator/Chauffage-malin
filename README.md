@@ -52,6 +52,20 @@ Chaque pièce a une **fiche** (options de l'intégration → « Fiches des pièc
 
 Hypothèses (modifiables dans `rooms.py`) : fenêtre double vitrage 2,7 W/m²K, mur isolé 0,5 et non isolé 1,8, plafond sous combles 0,25, +10 % de ponts thermiques, 0,5 renouvellement d'air par heure, volets fermés de 19 h à 8 h, radiateur fonte ≈ 4,5 W par élément et par cm de profondeur à ΔT 50 (valeur prudente).
 
+## Simulation de la règle d'anticipation (v0.1.5)
+
+Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel du brûleur à la règle qu'appliquerait le futur mode actif :
+
+- brûleur en marche : toutes les pièces en demande profitent de l'eau chaude ;
+- brûleur arrêté : on ne relance que si au moins une pièce en demande est plus loin de sa consigne que son **seuil** : 0,7 °C minimum, ou son **inertie apprise** si elle est plus grande (plafonnée à 2 °C, au moins 3 mesures) — la fonte finit le travail ;
+- une pièce sous 15 °C relance toujours ; une donnée manquante ou les 10 min qui suivent un démarrage de Home Assistant laissent Versatile seul.
+
+| Capteur | Signification |
+|---|---|
+| Simulation : relances évitables aujourd'hui | redémarrages (≥ 30 s) que la règle aurait évités ; attributs : décision actuelle, relances justifiées, minutes et litres évitables, écart maximal qu'aurait gardé chaque pièce, seuil par pièce, derniers redémarrages, historique |
+| Simulation : fioul évitable aujourd'hui | litres correspondant aux marches évitables |
+| Simulation : décision | ce que ferait la règle en ce moment, en clair |
+
 ## Installation
 
 1. Copier `custom_components/chauffage_malin` dans le dossier `custom_components` de Home Assistant (ou ajouter ce dépôt comme dépôt personnalisé dans la Marketplace / HACS).
@@ -64,7 +78,8 @@ Hypothèses (modifiables dans `rooms.py`) : fenêtre double vitrage 2,7 W/m²K, 
 - [x] v0.1.2 — classement par température extérieure et molette chaudière, lecture des plannings Scheduler, estimation du préchauffage
 - [x] v0.1.3 — température de l'eau en sortie de chaudière (pic, redémarrage, écart de l'aquastat), par conditions
 - [x] v0.1.4 — fiche physique des pièces (pertes, besoin, puissance des radiateurs, capacité thermique)
-- [ ] v0.1.5 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
+- [x] v0.1.5 — simulation de la règle d'anticipation (relances évitables, sans piloter)
+- [ ] v0.1.6 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
 - [ ] v0.2 — mode actif, interrupteur désactivé par défaut, retour à Versatile seul en cas de problème :
   - **regroupement des demandes** : une pièce seule à faible ouverture (ex. une chambre en éco) ne lance pas la chaudière ; elle attend une autre pièce, avec un délai maximum ;
   - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;

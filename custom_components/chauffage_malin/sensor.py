@@ -298,6 +298,43 @@ def _water_attrs(m: ChauffageMalinManager) -> dict[str, Any]:
     }
 
 
+def _sim_history(m: ChauffageMalinManager) -> list[dict[str, Any]]:
+    out = []
+    for d in m.sim.history[-10:]:
+        out.append(
+            {
+                "date": d.get("date"),
+                "relances": d.get("relances"),
+                "evitables": d.get("evitables"),
+                "justifiees": d.get("justifiees"),
+                "fioul_evitable_l": m.sim_litres(d.get("evitables_s") or 0),
+                "ecart_max": d.get("ecart_max"),
+            }
+        )
+    return out
+
+
+def _sim_attrs(m: ChauffageMalinManager) -> dict[str, Any]:
+    d = m.sim.today
+    dec = m.sim.decision
+    return {
+        "decision_actuelle": dec.reason if dec else None,
+        "code": dec.code if dec else None,
+        "relances_aujourd_hui": d.relances,
+        "relances_justifiees": d.justifiees,
+        "relances_evitables": d.evitables,
+        "minutes_evitables": round(d.evitables_s / 60, 1),
+        "fioul_evitable_l": m.sim_litres(d.evitables_s),
+        "ecart_max_si_bloque": d.ecart_max,
+        "seuil_par_piece": m.sim.thresholds,
+        "derniers_redemarrages": list(reversed(m.sim.events)),
+        "historique": _sim_history(m),
+        "note": "Simulation seulement : rien n'est piloté. Règle : brûleur arrêté, on ne relance "
+        "que si une pièce en demande est plus loin de sa consigne que son seuil "
+        "(0,7 °C minimum, ou son inertie apprise, plafonnée à 2 °C) ; pièce < 15 °C : relance toujours.",
+    }
+
+
 def _water_bin(m: ChauffageMalinManager):
     w = m.water_learner
     b = w.bins.get(m.current_key or "")
@@ -312,7 +349,7 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         unit=None,
         value=lambda m: m.status,
         attrs=lambda m: {
-            "mode": "observation",
+            "mode": "observation + simulation (rien n'est piloté)",
             "jour": m.learning_day,
             "jours_apprentissage": m.learning_days,
             "pieces_observees": len(m.rooms),
@@ -384,6 +421,30 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         if hasattr(SensorDeviceClass, "TEMPERATURE_DELTA")
         else None,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="sim_relances_evitables",
+        name="Simulation : relances évitables aujourd'hui",
+        icon="mdi:fire-off",
+        unit=None,
+        value=lambda m: m.sim.today.evitables,
+        attrs=_sim_attrs,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="sim_fioul_evitable",
+        name="Simulation : fioul évitable aujourd'hui",
+        icon="mdi:barrel",
+        unit=UnitOfVolume.LITERS,
+        value=lambda m: m.sim_litres(m.sim.today.evitables_s),
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="sim_decision",
+        name="Simulation : décision",
+        icon="mdi:head-cog-outline",
+        unit=None,
+        value=lambda m: (m.sim.decision.reason[:250] if m.sim.decision else None),
     ),
     GlobalDesc(
         key="eau_max_aujourdhui",

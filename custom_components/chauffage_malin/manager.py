@@ -1,6 +1,7 @@
 """Gestionnaire : relie Home Assistant au module d'apprentissage.
 
 Mode observation : ce gestionnaire lit des états, il n'appelle aucun service.
+La simulation de la règle d'anticipation (v0.1.5) ne pilote rien non plus.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from .const import (
 from .learner import BoilerLearner, RoomLearner, WaterLearner, condition_key
 from .planning import next_comfort
 from .rooms import EAU_PAR_DEFAUT, RoomSpec, load_specs
+from .simulation import STARTUP_GRACE_S, RoomView, SimDay, Simulator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,6 +79,8 @@ class ChauffageMalinManager:
         )
         self._unsubs: list = []
         self.current_key: str | None = None
+        self.sim = Simulator(SimDay(date=""))
+        self.started_at: float = dt_util.utcnow().timestamp()
 
     # -- cycle de vie ------------------------------------------------------
     async def async_start(self) -> None:
@@ -91,6 +95,8 @@ class ChauffageMalinManager:
         if self.boiler.today.date != today:
             self.boiler.roll_day(today)
         self.water_learner = WaterLearner.from_dict(data.get("water"))
+        self.sim = Simulator.from_dict(data.get("simulation"), today)
+        self.started_at = dt_util.utcnow().timestamp()
         self.water_learner.roll_day(today)
         if self.water:
             self.water_learner.last_temp = self._state_float(self.water)
@@ -129,6 +135,12 @@ class ChauffageMalinManager:
             ts = new.last_changed.timestamp()
             on = new.state == STATE_ON
             self.boiler.burner_changed(ts, on)
+            self.sim.burner_changed(
+                ts,
+                on,
+                dt_util.now().date().isoformat(),
+                dt_util.as_local(new.last_changed).strftime("%H:%M"),
+            )
             if self.water:
                 today = dt_util.now().date().isoformat()
                 key = condition_key(self._state_float(self.outdoor), self.knob)
@@ -180,9 +192,11 @@ class ChauffageMalinManager:
         schedules = self._schedules()
         local_now = dt_util.now()
 
+        views: list[RoomView] = []
         for cid, learner in self.rooms.items():
             st = self.hass.states.get(cid)
             if st is None or st.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                views.append(RoomView(cid, cid, None, None, None))
                 continue
             attrs = st.attributes
             valve = _float(attrs.get("valve_open_percent"))
@@ -200,7 +214,36 @@ class ChauffageMalinManager:
                 key,
             )
             self._update_plan(cid, learner, attrs, schedules, local_now, key)
+            views.append(
+                RoomView(
+                    cid=cid,
+                    name=attrs.get("friendly_name") or cid,
+                    temp=_float(attrs.get("current_temperature")),
+                    target=_float(attrs.get("temperature")),
+                    valve=valve,
+                    inertia=learner.stats.overshoot,
+                    inertia_samples=learner.stats.overshoot_samples,
+                )
+            )
+        self._simulate(views, now, today)
         self._schedule_save()
+
+    # -- simulation de la règle d'anticipation (ne pilote rien) -----------------
+    def _simulate(self, views: list[RoomView], now: float, today: str) -> None:
+        burner_on = False
+        if self.burner:
+            st = self.hass.states.get(self.burner)
+            burner_on = st is not None and st.state == STATE_ON
+        allowed: bool | None = None
+        if self.boiler_switch:
+            st = self.hass.states.get(self.boiler_switch)
+            if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+                allowed = st.state == STATE_ON
+        startup = now - self.started_at < STARTUP_GRACE_S
+        self.sim.tick(views, burner_on, allowed, startup, today)
+
+    def sim_litres(self, seconds: float) -> float:
+        return round(seconds / 3600 * self.litres_per_hour, 2)
 
     # -- plannings ---------------------------------------------------------
     def _schedules(self) -> list[dict[str, Any]]:
@@ -305,6 +348,7 @@ class ChauffageMalinManager:
             "rooms": {cid: r.to_dict() for cid, r in self.rooms.items()},
             "boiler": self.boiler.to_dict() if self.boiler else None,
             "water": self.water_learner.to_dict(),
+            "simulation": self.sim.to_dict(),
         }
 
     # -- valeurs exposées --------------------------------------------------
