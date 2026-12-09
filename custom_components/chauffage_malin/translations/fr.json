@@ -11,7 +11,10 @@
           "outdoor_entity": "Température extérieure",
           "litres_per_hour": "Débit du gicleur (L/h)",
           "learning_days": "Durée d'apprentissage (jours)",
-          "water_entity": "Température de l'eau en sortie de chaudière (facultatif)"
+          "water_entity": "Température de l'eau en sortie de chaudière (facultatif)",
+          "weather_anticipation": "Anticipation météo (simulation)",
+          "weather_entity": "Prévisions météo utilisées",
+          "weather_horizon_h": "Horizon des prévisions (heures)"
         }
       }
     },
@@ -31,7 +34,10 @@
           "litres_per_hour": "Débit du gicleur (L/h)",
           "learning_days": "Durée d'apprentissage (jours)",
           "water_entity": "Température de l'eau en sortie de chaudière (facultatif)",
-          "room_specs": "Fiches des pièces (dimensions, murs, fenêtres, volets, radiateurs)"
+          "room_specs": "Fiches des pièces (dimensions, murs, fenêtres, volets, radiateurs)",
+          "weather_anticipation": "Anticipation météo (simulation)",
+          "weather_entity": "Prévisions météo utilisées",
+          "weather_horizon_h": "Horizon des prévisions (heures)"
         },
         "description": "Modifier la fiche physique de chaque pièce : dimensions, murs, fenêtres, volets, radiateurs. Ce sont des estimations de bureau : les remplacer par la fiche constructeur quand elle est connue."
       }

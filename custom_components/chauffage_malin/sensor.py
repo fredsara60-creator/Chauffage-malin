@@ -333,11 +333,20 @@ def _sim_attrs(m: ChauffageMalinManager) -> dict[str, Any]:
         "minutes_chaleur_residuelle": round(d.residuel_s / 60, 1),
         "eau_min_chaleur_residuelle": RESIDUAL_MIN_WATER,
         "seuil_par_piece": m.sim.thresholds,
+        "ajustement_meteo": m.sim.weather_delta,
+        "raison_meteo": m.sim.weather_reason,
+        "decision_sans_meteo": m.sim.base_decision.reason if m.sim.base_decision else None,
+        "relances_evitees_grace_a_la_meteo": d.meteo_evitees,
+        "minutes_evitees_grace_a_la_meteo": round(d.meteo_evitees_s / 60, 1),
+        "fioul_evite_grace_a_la_meteo_l": m.sim_litres(d.meteo_evitees_s),
+        "relances_justifiees_par_le_froid_annonce": d.meteo_avancees,
         "derniers_redemarrages": list(reversed(m.sim.events)),
         "historique": _sim_history(m),
         "note": "Simulation seulement : rien n'est piloté. Règle : brûleur arrêté, on ne relance "
         "que si une pièce en demande est plus loin de sa consigne que son seuil "
-        "(0,7 °C minimum, ou son inertie apprise, plafonnée à 2 °C) ; pièce < 15 °C : relance toujours. "
+        "(0,7 °C minimum, ou son inertie apprise, plafonnée à 2 °C), ajusté selon la météo annoncée "
+        "(+0,3 temps doux, +0,2 redoux, −0,2 froid ou refroidissement, seuil jamais sous 0,5) ; "
+        "pièce < 15 °C : relance toujours. "
         "Si la relance n'est pas justifiée et que l'eau est encore chaude, les vannes s'ouvriraient sans "
         "brûleur (le circulateur tourne même Shelly coupé).",
     }
@@ -469,6 +478,36 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         icon="mdi:head-cog-outline",
         unit=None,
         value=lambda m: (m.sim.decision.reason[:250] if m.sim.decision else None),
+    ),
+    GlobalDesc(
+        key="meteo_anticipation",
+        name="Météo : anticipation",
+        icon="mdi:weather-partly-cloudy",
+        unit=UnitOfTemperature.CELSIUS,
+        value=lambda m: m.outlook.mean if m.weather_on else None,
+        attrs=lambda m: {
+            "active": m.weather_on,
+            "entite_meteo": m.weather_entity,
+            "horizon_h": m.weather_horizon,
+            "type_prevision": m.outlook.kind,
+            "moyenne_prevue": m.outlook.mean,
+            "mini_prevu": m.outlook.tmin,
+            "maxi_prevu": m.outlook.tmax,
+            "exterieur_actuel": m.outlook.now_ext,
+            "tendance": m.outlook.trend,
+            "ajustement_seuil": m.weather_adjust()[0],
+            "raison": m.weather_adjust()[1],
+            "conseil_prechauffage": m.weather_advice()["prechauffage"],
+            "conseil_molette": m.weather_advice()["molette"],
+            "mise_a_jour": dt_util.as_local(dt_util.utc_from_timestamp(m.outlook.fetched_at)).isoformat()
+            if m.outlook.fetched_at
+            else None,
+            "erreur": m.weather_error,
+            "note": "Simulation et conseils seulement : rien n'est piloté. Le seuil de relance "
+            "de la simulation est ajusté selon la météo annoncée.",
+        },
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
     ),
     GlobalDesc(
         key="eau_max_aujourdhui",

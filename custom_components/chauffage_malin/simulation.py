@@ -23,6 +23,12 @@ note l'eau au départ pour comparer.
 
 À chaque redémarrage réel du brûleur (marche ≥ 30 s), la simulation dit si la
 règle l'aurait évité, et compte les minutes et litres correspondants.
+Anticipation météo (v0.1.7, demande de Fred le 9/12) : le seuil de chaque
+pièce est ajusté selon les prévisions (temps doux / redoux → seuil plus grand,
+froid annoncé → seuil plus petit, voir weather.py). Chaque redémarrage réel
+note aussi ce qu'aurait décidé la règle SANS météo, pour mesurer ce que la
+météo change (relances évitées en plus, ou relances avancées par froid).
+
 Ce module ne dépend pas de Home Assistant (testable seul).
 """
 
@@ -33,6 +39,7 @@ from typing import Any
 
 GAP_MIN = 0.7  # °C : en dessous, on ne rallume pas pour une pièce
 GAP_CAP = 2.0  # °C : plafond du seuil tiré de l'inertie apprise
+GAP_FLOOR = 0.5  # °C : seuil minimal même par froid annoncé
 URGENCY_TEMP = 15.0  # °C : sous cette température, on relance toujours
 MIN_INERTIA_SAMPLES = 3  # mesures d'inertie nécessaires pour s'y fier
 STARTUP_GRACE_S = 10 * 60  # après un démarrage de HA : Versatile seul
@@ -79,11 +86,13 @@ class RoomView:
         return round(self.target - self.temp, 2)
 
 
-def room_threshold(inertia: float | None, samples: int) -> float:
-    """Écart minimal pour qu'une pièce justifie une relance."""
+def room_threshold(inertia: float | None, samples: int, weather_delta: float = 0.0) -> float:
+    """Écart minimal pour qu'une pièce justifie une relance (météo comprise)."""
     if inertia is None or samples < MIN_INERTIA_SAMPLES:
-        return GAP_MIN
-    return round(min(max(GAP_MIN, inertia), GAP_CAP), 2)
+        base = GAP_MIN
+    else:
+        base = min(max(GAP_MIN, inertia), GAP_CAP)
+    return round(max(GAP_FLOOR, base + weather_delta), 2)
 
 
 @dataclass
@@ -104,8 +113,13 @@ def decide(
     startup: bool,
     water: float | None = None,
     restart_temp: float | None = None,
+    weather_delta: float = 0.0,
 ) -> Decision:
     """Ce que ferait la règle d'anticipation à cet instant."""
+
+    def th(r: RoomView) -> float:
+        return room_threshold(r.inertia, r.inertia_samples, weather_delta)
+
     if startup:
         return Decision(STARTUP, None, "Démarrage de Home Assistant : Versatile seul")
     if burner_on:
@@ -125,16 +139,16 @@ def decide(
     if any(r.gap is None for r in demanding):
         return Decision(MISSING, True, "Température ou consigne inconnue : on laisserait Versatile")
 
-    big = [r for r in demanding if r.gap > room_threshold(r.inertia, r.inertia_samples)]
+    big = [r for r in demanding if r.gap > th(r)]
     if big:
         names = ", ".join(
-            f"{r.name} −{_fmt(r.gap)} (seuil {_fmt(room_threshold(r.inertia, r.inertia_samples))})"
+            f"{r.name} −{_fmt(r.gap)} (seuil {_fmt(th(r))})"
             for r in big
         )
         return Decision(JUSTIFIED, True, f"Relance justifiée : {names}")
 
     names = ", ".join(
-        f"{r.name} −{_fmt(max(r.gap, 0))} (seuil {_fmt(room_threshold(r.inertia, r.inertia_samples))})"
+        f"{r.name} −{_fmt(max(r.gap, 0))} (seuil {_fmt(th(r))})"
         for r in demanding
     )
     if water is not None and water >= RESIDUAL_MIN_WATER:
@@ -162,6 +176,9 @@ class SimDay:
     residuelle: int = 0  # relances évitées grâce à l'eau encore chaude
     residuel_s: float = 0.0  # temps où la chaleur résiduelle aurait servi
     ecart_max: dict[str, float] = field(default_factory=dict)
+    meteo_evitees: int = 0  # relances évitées seulement grâce à la météo
+    meteo_evitees_s: float = 0.0
+    meteo_avancees: int = 0  # relances justifiées seulement à cause du froid annoncé
 
     @classmethod
     def load(cls, data: dict[str, Any] | None, date: str) -> SimDay:
@@ -177,6 +194,9 @@ class SimDay:
             residuelle=int(data.get("residuelle", 0)),
             residuel_s=float(data.get("residuel_s", 0.0)),
             ecart_max=dict(data.get("ecart_max") or {}),
+            meteo_evitees=int(data.get("meteo_evitees", 0)),
+            meteo_evitees_s=float(data.get("meteo_evitees_s", 0.0)),
+            meteo_avancees=int(data.get("meteo_avancees", 0)),
         )
 
 
@@ -193,6 +213,10 @@ class Simulator:
         self.history: list[dict[str, Any]] = list(history or [])
         self.events: list[dict[str, Any]] = list(events or [])
         self.decision: Decision | None = None
+        self.base_decision: Decision | None = None  # même règle, sans la météo
+        self.weather_delta: float = 0.0
+        self.weather_reason: str = ""
+        self._run_base: Decision | None = None
         self.thresholds: dict[str, float] = {}
         self._run_start: float | None = None
         self._run_decision: Decision | None = None
@@ -220,14 +244,25 @@ class Simulator:
         water: float | None = None,
         dt: float = 0.0,
         restart_temp: float | None = None,
+        weather_delta: float = 0.0,
+        weather_reason: str = "",
     ) -> Decision:
         self.roll_day(date)
+        self.weather_delta = weather_delta
+        self.weather_reason = weather_reason
         self.water = water
         self.restart_temp = restart_temp
         self.thresholds = {
-            r.name: room_threshold(r.inertia, r.inertia_samples) for r in rooms
+            r.name: room_threshold(r.inertia, r.inertia_samples, weather_delta) for r in rooms
         }
-        self.decision = decide(rooms, burner_on, boiler_allowed, startup, water, restart_temp)
+        self.decision = decide(
+            rooms, burner_on, boiler_allowed, startup, water, restart_temp, weather_delta
+        )
+        self.base_decision = (
+            decide(rooms, burner_on, boiler_allowed, startup, water, restart_temp, 0.0)
+            if weather_delta
+            else self.decision
+        )
         if self.decision.code == RESIDUAL:
             self.today.residuel_s += dt
         if self.decision.code in (AVOIDABLE, RESIDUAL):
@@ -246,13 +281,16 @@ class Simulator:
                 self._run_decision = self.decision
                 self._run_time = local_time
                 self._run_water = self.water
+                self._run_base = self.base_decision
             return
         if self._run_start is None:
             return
         dur = now - self._run_start
         decision = self._run_decision
+        base = self._run_base
         self._run_start = None
         self._run_decision = None
+        self._run_base = None
         if dur < MIN_RUN_S:
             return
         self.today.relances += 1
@@ -269,6 +307,15 @@ class Simulator:
             verdict = "justifiée"
         else:
             verdict = "non classée"
+        base_code = base.code if base else code
+        meteo = None
+        if code in AVOIDABLE_CODES and base_code in JUSTIFIED_CODES:
+            self.today.meteo_evitees += 1
+            self.today.meteo_evitees_s += dur
+            meteo = "évitée grâce à la météo"
+        elif code in JUSTIFIED_CODES and base_code in AVOIDABLE_CODES:
+            self.today.meteo_avancees += 1
+            meteo = "justifiée à cause du froid annoncé"
         self.events.append(
             {
                 "heure": self._run_time,
@@ -277,6 +324,8 @@ class Simulator:
                 "eau_au_depart": self._run_water,
                 "redemarrage_appris": self.restart_temp,
                 "raison": decision.reason if decision else "aucune décision encore",
+                "meteo": meteo,
+                "ajustement_meteo": self.weather_delta,
             }
         )
         self.events = self.events[-MAX_EVENTS:]

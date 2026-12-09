@@ -2,7 +2,7 @@
 
 Mode observation : ce gestionnaire lit des états, il n'appelle aucun service.
 La simulation de la règle d'anticipation (v0.1.5) et de la chaleur résiduelle
-(v0.1.6) ne pilote rien non plus.
+(v0.1.6) ne pilote rien non plus, pas plus que l'anticipation météo (v0.1.7).
 """
 
 from __future__ import annotations
@@ -30,20 +30,28 @@ from .const import (
     CONF_OUTDOOR,
     CONF_ROOM_SPECS,
     CONF_WATER,
+    CONF_WEATHER,
+    CONF_WEATHER_HORIZON,
+    CONF_WEATHER_ON,
     DEFAULT_LEARNING_DAYS,
     DEFAULT_KNOB,
     DEFAULT_LITRES_PER_HOUR,
     DEFAULT_WATER,
+    DEFAULT_WEATHER,
+    DEFAULT_WEATHER_HORIZON,
+    DEFAULT_WEATHER_ON,
     DOMAIN,
     SAVE_DELAY_S,
     SIGNAL_UPDATED,
     STORAGE_VERSION,
     TICK_SECONDS,
+    WEATHER_REFRESH_S,
 )
 from .learner import BoilerLearner, RoomLearner, WaterLearner, condition_key
 from .planning import next_comfort
 from .rooms import EAU_PAR_DEFAUT, RoomSpec, load_specs
 from .simulation import STARTUP_GRACE_S, RoomView, SimDay, Simulator
+from .weather import Outlook, advice, summarize, threshold_adjust
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -82,6 +90,13 @@ class ChauffageMalinManager:
         self.current_key: str | None = None
         self.sim = Simulator(SimDay(date=""))
         self.started_at: float = dt_util.utcnow().timestamp()
+        self.weather_on: bool = bool(config.get(CONF_WEATHER_ON, DEFAULT_WEATHER_ON))
+        self.weather_entity: str | None = config.get(CONF_WEATHER, DEFAULT_WEATHER) or None
+        self.weather_horizon: float = float(
+            config.get(CONF_WEATHER_HORIZON, DEFAULT_WEATHER_HORIZON)
+        )
+        self.outlook: Outlook = Outlook()
+        self.weather_error: str | None = None
 
     # -- cycle de vie ------------------------------------------------------
     async def async_start(self) -> None:
@@ -115,6 +130,13 @@ class ChauffageMalinManager:
         self._unsubs.append(
             async_track_time_interval(self.hass, self._tick, timedelta(seconds=TICK_SECONDS))
         )
+        if self.weather_on and self.weather_entity:
+            self._unsubs.append(
+                async_track_time_interval(
+                    self.hass, self._weather_tick, timedelta(seconds=WEATHER_REFRESH_S)
+                )
+            )
+            self.hass.async_create_task(self.async_refresh_weather())
         self._schedule_save()
         _LOGGER.info(
             "Chauffage Malin démarré en mode observation (%d pièces)", len(self.rooms)
@@ -125,6 +147,52 @@ class ChauffageMalinManager:
             unsub()
         self._unsubs.clear()
         await self._store.async_save(self._data_to_save())
+
+    # -- météo (anticipation, simulation seulement) --------------------------
+    @callback
+    def _weather_tick(self, _now: Any = None) -> None:
+        self.hass.async_create_task(self.async_refresh_weather())
+
+    async def async_refresh_weather(self) -> None:
+        """Lit les prévisions (horaires si possible, sinon journalières)."""
+        if not (self.weather_on and self.weather_entity):
+            return
+        now = dt_util.now()
+        for kind in ("hourly", "daily"):
+            try:
+                resp = await self.hass.services.async_call(
+                    "weather",
+                    "get_forecasts",
+                    {"entity_id": self.weather_entity, "type": kind},
+                    blocking=True,
+                    return_response=True,
+                )
+            except Exception as err:  # noqa: BLE001 - type non pris en charge, entité absente…
+                self.weather_error = f"{kind} : {err}"
+                continue
+            forecast = ((resp or {}).get(self.weather_entity) or {}).get("forecast")
+            outlook = summarize(forecast, now, self.weather_horizon, kind)
+            if outlook.mean is None:
+                self.weather_error = f"{kind} : aucune prévision exploitable"
+                continue
+            outlook.now_ext = self._state_float(self.outdoor)
+            outlook.fetched_at = dt_util.utcnow().timestamp()
+            self.outlook = outlook
+            self.weather_error = None
+            break
+        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+
+    def weather_adjust(self) -> tuple[float, str]:
+        if not self.weather_on:
+            return 0.0, "Anticipation météo désactivée dans les options"
+        if not self.outlook.fresh(dt_util.utcnow().timestamp()):
+            return 0.0, "Prévisions indisponibles ou trop anciennes : seuil normal"
+        self.outlook.now_ext = self._state_float(self.outdoor)
+        return threshold_adjust(self.outlook)
+
+    def weather_advice(self) -> dict[str, str]:
+        fresh = self.weather_on and self.outlook.fresh(dt_util.utcnow().timestamp())
+        return advice(self.outlook if fresh else None, self.knob)
 
     # -- événements --------------------------------------------------------
     @callback
@@ -241,6 +309,7 @@ class ChauffageMalinManager:
             if st is not None and st.state not in (STATE_UNAVAILABLE, STATE_UNKNOWN):
                 allowed = st.state == STATE_ON
         startup = now - self.started_at < STARTUP_GRACE_S
+        delta, reason = self.weather_adjust()
         self.sim.tick(
             views,
             burner_on,
@@ -250,6 +319,8 @@ class ChauffageMalinManager:
             water=self.water_now(),
             dt=TICK_SECONDS,
             restart_temp=self.water_restart_temp(),
+            weather_delta=delta,
+            weather_reason=reason,
         )
 
     def water_restart_temp(self) -> float | None:

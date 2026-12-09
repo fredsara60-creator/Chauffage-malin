@@ -20,6 +20,9 @@ from .const import (
     CONF_OUTDOOR,
     CONF_ROOM_SPECS,
     CONF_WATER,
+    CONF_WEATHER,
+    CONF_WEATHER_HORIZON,
+    CONF_WEATHER_ON,
     DEFAULT_BOILER_SWITCH,
     DEFAULT_BURNER,
     DEFAULT_CLIMATES,
@@ -27,6 +30,9 @@ from .const import (
     DEFAULT_LITRES_PER_HOUR,
     DEFAULT_OUTDOOR,
     DEFAULT_WATER,
+    DEFAULT_WEATHER,
+    DEFAULT_WEATHER_HORIZON,
+    DEFAULT_WEATHER_ON,
     DOMAIN,
 )
 
@@ -76,6 +82,21 @@ def _schema(defaults: dict[str, Any], with_rooms: bool = False) -> vol.Schema:
             ): selector.NumberSelector(
                 selector.NumberSelectorConfig(
                     min=3, max=60, step=1, mode=selector.NumberSelectorMode.BOX
+                )
+            ),
+            vol.Optional(
+                CONF_WEATHER_ON, default=defaults.get(CONF_WEATHER_ON, DEFAULT_WEATHER_ON)
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_WEATHER, default=defaults.get(CONF_WEATHER, DEFAULT_WEATHER)
+            ): selector.EntitySelector(selector.EntitySelectorConfig(domain="weather")),
+            vol.Optional(
+                CONF_WEATHER_HORIZON,
+                default=defaults.get(CONF_WEATHER_HORIZON, DEFAULT_WEATHER_HORIZON),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=3, max=48, step=1, unit_of_measurement="h",
+                    mode=selector.NumberSelectorMode.BOX,
                 )
             ),
             **fields,

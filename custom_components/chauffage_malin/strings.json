@@ -11,7 +11,10 @@
           "outdoor_entity": "Outdoor temperature",
           "litres_per_hour": "Nozzle flow (L/h)",
           "learning_days": "Learning period (days)",
-          "water_entity": "Water temperature leaving the boiler (optional)"
+          "water_entity": "Water temperature leaving the boiler (optional)",
+          "weather_anticipation": "Weather anticipation (simulation)",
+          "weather_entity": "Weather forecast entity",
+          "weather_horizon_h": "Forecast horizon (hours)"
         }
       }
     },
@@ -31,7 +34,10 @@
           "litres_per_hour": "Nozzle flow (L/h)",
           "learning_days": "Learning period (days)",
           "water_entity": "Water temperature leaving the boiler (optional)",
-          "room_specs": "Room sheets (dimensions, walls, windows, shutters, radiators)"
+          "room_specs": "Room sheets (dimensions, walls, windows, shutters, radiators)",
+          "weather_anticipation": "Weather anticipation (simulation)",
+          "weather_entity": "Weather forecast entity",
+          "weather_horizon_h": "Forecast horizon (hours)"
         },
         "description": "Edit the physical sheet of each room: sizes, walls, windows, shutters, radiators. Values are desk estimates; replace them with manufacturer data when known."
       }

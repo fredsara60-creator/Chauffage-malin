@@ -83,7 +83,8 @@ Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel
 - [x] v0.1.4 — fiche physique des pièces (pertes, besoin, puissance des radiateurs, capacité thermique)
 - [x] v0.1.5 — simulation de la règle d'anticipation (relances évitables, sans piloter)
 - [x] v0.1.6 — simulation de la chaleur résiduelle (eau encore chaude, vannes ouvertes sans brûleur)
-- [ ] v0.1.7 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
+- [x] v0.1.7 — anticipation météo dans la simulation : prévisions d'une entité weather.* (option, horizon 3–48 h), seuil de relance ajusté (+0,3 temps doux, +0,2 redoux, −0,2 froid ou refroidissement), relances évitées grâce à la météo comptées à part, conseils préchauffage et molette (capteur « Météo : anticipation »)
+- [ ] v0.1.8 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
 - [ ] v0.2 — mode actif, interrupteur désactivé par défaut, retour à Versatile seul en cas de problème :
   - **regroupement des demandes** : une pièce seule à faible ouverture (ex. une chambre en éco) ne lance pas la chaudière ; elle attend une autre pièce, avec un délai maximum ;
   - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;
