@@ -1,7 +1,7 @@
 """Constantes de Chauffage Malin."""
 
 DOMAIN = "chauffage_malin"
-VERSION = "0.1.8"
+VERSION = "0.1.8.1"
 
 CONF_CLIMATES = "climates"
 CONF_BURNER = "burner_entity"

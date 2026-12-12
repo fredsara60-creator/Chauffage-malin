@@ -75,7 +75,9 @@ Chauffage Malin ne se contente plus d'observer : il **propose**, l'utilisateur *
 
 Chaque jour à l'heure choisie (18 h par défaut), il relit les 7 derniers jours
 dans l'historique de Home Assistant et envoie les nouvelles propositions par
-notification, avec deux boutons : **Appliquer** et **Refuser**.
+notification, avec deux boutons : **Appliquer** et **Refuser** — par Telegram
+(option « telegram:<chat_id> », boutons dans le message) ou par l'application
+Home Assistant (option « notify.mobile_app_… »).
 
 | Proposition | Quand | Ce qui est appliqué si on accepte |
 |---|---|---|

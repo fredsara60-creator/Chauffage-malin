@@ -168,6 +168,9 @@ class ChauffageMalinManager:
                 "mobile_app_notification_action", self.conseiller.action_mobile
             )
         )
+        self._unsubs.append(
+            self.hass.bus.async_listen("telegram_callback", self.conseiller.action_telegram)
+        )
         self._unsubs.append(async_call_later(self.hass, 120, self._proposals_tick))
         self._schedule_save()
         _LOGGER.info(

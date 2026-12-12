@@ -39,7 +39,7 @@
           "weather_entity": "Prévisions météo utilisées",
           "weather_horizon_h": "Horizon des prévisions (heures)",
           "usage": "Habitudes par pièce (quand chaque pièce est vraiment occupée)",
-          "notify_service": "Service de notification des propositions (ex. notify.mobile_app_mon_telephone ; vide = notification persistante)",
+          "notify_service": "Où envoyer les propositions : telegram:<chat_id>, ou un service notify (notify.mobile_app_mon_telephone) ; vide = notification persistante",
           "notify_hour": "Heure d'envoi des nouvelles propositions"
         },
         "description": "Modifier la fiche physique de chaque pièce : dimensions, murs, fenêtres, volets, radiateurs. Ce sont des estimations de bureau : les remplacer par la fiche constructeur quand elle est connue."

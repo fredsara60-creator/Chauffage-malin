@@ -222,9 +222,44 @@ class Conseiller:
             txt += "\nÀ faire dans le planning (Chauffage Malin ne modifie pas les plannings)."
         return txt
 
+    @staticmethod
+    def _code(pid: str) -> str:
+        return f"{zlib.crc32(pid.encode()):08x}"
+
+    def _telegram_chat(self) -> int | str | None:
+        service = (self.m.notify_service or "").strip()
+        if not service.lower().startswith("telegram:"):
+            return None
+        chat = service.split(":", 1)[1].strip()
+        try:
+            return int(chat)
+        except ValueError:
+            return chat
+
     async def _notifier(self, p: Proposition) -> None:
         service = (self.m.notify_service or "").strip()
         titre = f"Chauffage Malin · {p.titre}"
+        chat = self._telegram_chat()
+        if chat is not None:
+            ok = "✅ Appliquer" if p.applicable else "✅ C'est fait"
+            code = self._code(p.id)
+            try:
+                await self.hass.services.async_call(
+                    "telegram_bot",
+                    "send_message",
+                    {
+                        "chat_id": chat,
+                        "title": f"🔥 {titre}",
+                        "message": self._message(p),
+                        "inline_keyboard": [f"{ok}:/cm_ok_{code}, ❌ Refuser:/cm_no_{code}"],
+                    },
+                    blocking=True,
+                )
+                return
+            except Exception as err:  # noqa: BLE001
+                self.erreur = f"Telegram impossible : {err}"
+                _LOGGER.warning("Chauffage Malin : %s", self.erreur)
+            service = ""
         if service.startswith("notify."):
             service = service.split(".", 1)[1]
         if service:
@@ -238,6 +273,8 @@ class Conseiller:
                         "message": self._message(p),
                         "data": {
                             "tag": f"chauffage_malin_{zlib.crc32(p.id.encode())}",
+                            "channel": "Chauffage Malin",
+                            "importance": "high",
                             "actions": [
                                 {"action": f"{ACTION_OK}{p.id}", "title": ok},
                                 {"action": f"{ACTION_NO}{p.id}", "title": "Refuser"},
@@ -270,11 +307,55 @@ class Conseiller:
         elif action.startswith(ACTION_NO):
             self.hass.async_create_task(self.async_refuser(action[len(ACTION_NO):]))
 
+    @callback
+    def action_telegram(self, event: Event) -> None:
+        data = str(event.data.get("data") or "")
+        if not data.startswith(("/cm_ok_", "/cm_no_")):
+            return
+        code = data[7:]
+        prop = next((p for p in self.propositions if self._code(p.id) == code), None)
+        pid = prop.id if prop else ""
+
+        async def _run() -> None:
+            if data.startswith("/cm_ok_"):
+                msg = await self.async_appliquer(pid, confirmer=False)
+            else:
+                msg = await self.async_refuser(pid)
+            try:
+                await self.hass.services.async_call(
+                    "telegram_bot",
+                    "answer_callback_query",
+                    {"callback_query_id": event.data.get("id"), "message": msg[:190]},
+                    blocking=True,
+                )
+                msg_info = event.data.get("message") or {}
+                if msg_info.get("message_id") and event.data.get("chat_id"):
+                    await self.hass.services.async_call(
+                        "telegram_bot",
+                        "edit_replymarkup",
+                        {
+                            "chat_id": event.data.get("chat_id"),
+                            "message_id": msg_info.get("message_id"),
+                            "inline_keyboard": [],
+                        },
+                        blocking=True,
+                    )
+                    await self.hass.services.async_call(
+                        "telegram_bot",
+                        "send_message",
+                        {"chat_id": event.data.get("chat_id"), "message": msg},
+                        blocking=True,
+                    )
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Réponse Telegram non envoyée", exc_info=True)
+
+        self.hass.async_create_task(_run())
+
     # -- décisions de Fred ---------------------------------------------------------
     def _trouve(self, pid: str) -> Proposition | None:
         return next((p for p in self.propositions if p.id == pid), None)
 
-    async def async_appliquer(self, pid: str) -> str:
+    async def async_appliquer(self, pid: str, confirmer: bool = True) -> str:
         p = self._trouve(pid)
         if p is None:
             return "Proposition introuvable (déjà traitée ou plus d'actualité)."
@@ -288,7 +369,8 @@ class Conseiller:
             decision, retour = "faite", f"Noté comme fait : {p.titre}."
         self.memoire.note(now, p, decision)
         self.propositions = [x for x in self.propositions if x.id != pid]
-        await self._confirmer(retour)
+        if confirmer:
+            await self._confirmer(retour)
         self.m.save_soon()
         async_dispatcher_send(self.hass, SIGNAL_UPDATED)
         return retour
@@ -305,6 +387,15 @@ class Conseiller:
 
     async def _confirmer(self, texte: str) -> None:
         service = (self.m.notify_service or "").strip()
+        chat = self._telegram_chat()
+        if chat is not None:
+            try:
+                await self.hass.services.async_call(
+                    "telegram_bot", "send_message", {"chat_id": chat, "message": texte}, blocking=True
+                )
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Confirmation Telegram non envoyée", exc_info=True)
+            return
         if service.startswith("notify."):
             service = service.split(".", 1)[1]
         if not service:

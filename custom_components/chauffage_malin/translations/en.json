@@ -39,7 +39,7 @@
           "weather_entity": "Weather forecast entity",
           "weather_horizon_h": "Forecast horizon (hours)",
           "usage": "Room habits (when each room is really used)",
-          "notify_service": "Notification service for proposals (e.g. notify.mobile_app_my_phone; empty = persistent notification)",
+          "notify_service": "Where to send proposals: telegram:<chat_id>, or a notify service (notify.mobile_app_my_phone); empty = persistent notification",
           "notify_hour": "Daily time for new proposals"
         },
         "description": "Edit the physical sheet of each room: sizes, walls, windows, shutters, radiators. Values are desk estimates; replace them with manufacturer data when known."
