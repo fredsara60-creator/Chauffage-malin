@@ -69,6 +69,38 @@ Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel
 
 **Chaleur résiduelle (v0.1.6)** : sur l'installation de référence, le circulateur tourne même quand le Shelly (autorisation chaudière) est coupé. Quand une relance n'est pas justifiée et que l'eau de départ est encore à 50 °C ou plus (seuil à affiner avec la sonde), la règle ouvrirait les vannes des pièces en demande **sans autoriser le brûleur** : la pièce est chauffée par l'eau déjà chaude, gratuitement. Ces relances sont comptées à part (« évitable (chaleur résiduelle) »). La sonde d'eau apprend aussi **à quelle température l'aquastat relance le brûleur** quand le Shelly est autorisé (« Eau : au redémarrage du brûleur ») : pendant la chaleur résiduelle, le futur mode actif gardera le Shelly coupé pour que l'eau puisse descendre sous cette température sans redémarrage intempestif. Chaque redémarrage réel note l'eau au départ et la température apprise.
 
+## Propositions d'économies (v0.1.8)
+
+Chauffage Malin ne se contente plus d'observer : il **propose**, l'utilisateur **décide**.
+
+Chaque jour à l'heure choisie (18 h par défaut), il relit les 7 derniers jours
+dans l'historique de Home Assistant et envoie les nouvelles propositions par
+notification, avec deux boutons : **Appliquer** et **Refuser**.
+
+| Proposition | Quand | Ce qui est appliqué si on accepte |
+|---|---|---|
+| Éco plus basse | une pièce relance seule le brûleur ≥ 4 fois en 7 jours | éco − 0,5 °C (entité number de Versatile) |
+| Confort plus bas | la fonte fait dépasser la consigne de ≥ 1 °C (≥ 3 mesures) | consigne qui amène le pic au confort souhaité, 1 °C maximum par fois |
+| Confort dans une pièce vide | ≥ 2 h de confort par semaine hors des habitudes (préchauffage toléré) | rien : conseil à faire dans le planning |
+| Finir plus tôt | dépassement modéré mais pic tardif (≥ 30 min) | rien : conseil à faire dans le planning |
+
+- **Habitudes par pièce** (options) : « mer 13:00-19:00; sam,dim 11:00-14:00 »,
+  plages qui passent minuit acceptées, jours lun mar mer jeu ven sam dim,
+  raccourcis tous / semaine / weekend.
+- **Gain estimé** en litres par semaine, calé sur la consommation mesurée de la
+  maison (les fiches de pièces sous-estiment de ≈ 1,5 fois) ; seuil minimal
+  0,1 L/semaine pour ne pas déranger pour rien.
+- **Mémoire** : une proposition refusée n'est pas reproposée avant 14 jours ;
+  après une proposition appliquée, la pièce n'en reçoit pas d'autre du même
+  type pendant 10 jours (le temps de mesurer l'effet).
+- **Sécurité** : seule action possible, régler une consigne de preset. Jamais de
+  planning, de chaudière ni de Shelly. Si la consigne est commune à plusieurs
+  pièces (configuration centrale de Versatile), la notification le signale.
+- Entités : capteur « Propositions d'économies » (liste, gains, bilan 7 jours
+  par pièce, décisions), bouton « Propositions : envoyer maintenant », services
+  `chauffage_malin.appliquer_proposition`, `refuser_proposition`,
+  `envoyer_propositions`.
+
 ## Installation
 
 1. Copier `custom_components/chauffage_malin` dans le dossier `custom_components` de Home Assistant (ou ajouter ce dépôt comme dépôt personnalisé dans la Marketplace / HACS).
@@ -84,7 +116,8 @@ Toujours **sans rien piloter**, l'intégration compare chaque redémarrage réel
 - [x] v0.1.5 — simulation de la règle d'anticipation (relances évitables, sans piloter)
 - [x] v0.1.6 — simulation de la chaleur résiduelle (eau encore chaude, vannes ouvertes sans brûleur)
 - [x] v0.1.7 — anticipation météo dans la simulation : prévisions d'une entité weather.* (option, horizon 3–48 h), seuil de relance ajusté (+0,3 temps doux, +0,2 redoux, −0,2 froid ou refroidissement), relances évitées grâce à la météo comptées à part, conseils préchauffage et molette (capteur « Météo : anticipation »)
-- [ ] v0.1.8 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo)
+- [x] v0.1.8 — propositions d'économies : habitudes par pièce, relecture des 7 derniers jours, notifications avec boutons Appliquer / Refuser, tests automatiques
+- [ ] v0.1.9 — fioul par degré-jour (comparaison d'un jour à l'autre malgré la météo), bilan hebdomadaire des propositions appliquées
 - [ ] v0.2 — mode actif, interrupteur désactivé par défaut, retour à Versatile seul en cas de problème :
   - **regroupement des demandes** : une pièce seule à faible ouverture (ex. une chambre en éco) ne lance pas la chaudière ; elle attend une autre pièce, avec un délai maximum ;
   - **arrêt anticipé** selon l'inertie apprise de chaque pièce (remplace la fin de confort avancée de 30 min à la main) ;

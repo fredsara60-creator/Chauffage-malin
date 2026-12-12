@@ -1,0 +1,20 @@
+appliquer_proposition:
+  fields:
+    id:
+      required: true
+      example: "confort_trop_haut|climate.salon|17.0"
+      selector:
+        text:
+refuser_proposition:
+  fields:
+    id:
+      required: true
+      example: "confort_trop_haut|climate.salon|17.0"
+      selector:
+        text:
+envoyer_propositions:
+  fields:
+    seulement_nouvelles:
+      default: false
+      selector:
+        boolean:

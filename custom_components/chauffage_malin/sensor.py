@@ -37,7 +37,7 @@ async def async_setup_entry(
         identifiers={(DOMAIN, entry.entry_id)},
         name="Chauffage Malin",
         manufacturer="Fred & Claude",
-        model="Apprentissage thermique (observation)",
+        model="Apprentissage thermique et propositions",
         sw_version=VERSION,
         entry_type=DeviceEntryType.SERVICE,
     )
@@ -508,6 +508,14 @@ GLOBAL_SENSORS: tuple[GlobalDesc, ...] = (
         },
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    GlobalDesc(
+        key="propositions",
+        name="Propositions d'économies",
+        icon="mdi:lightbulb-on-outline",
+        unit=None,
+        value=lambda m: len(m.conseiller.propositions) if m.conseiller.analyse_at else None,
+        attrs=lambda m: m.conseiller.attributs(),
     ),
     GlobalDesc(
         key="eau_max_aujourdhui",

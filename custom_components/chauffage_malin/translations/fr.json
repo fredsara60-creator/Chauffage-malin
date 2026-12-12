@@ -37,13 +37,49 @@
           "room_specs": "Fiches des pièces (dimensions, murs, fenêtres, volets, radiateurs)",
           "weather_anticipation": "Anticipation météo (simulation)",
           "weather_entity": "Prévisions météo utilisées",
-          "weather_horizon_h": "Horizon des prévisions (heures)"
+          "weather_horizon_h": "Horizon des prévisions (heures)",
+          "usage": "Habitudes par pièce (quand chaque pièce est vraiment occupée)",
+          "notify_service": "Service de notification des propositions (ex. notify.mobile_app_mon_telephone ; vide = notification persistante)",
+          "notify_hour": "Heure d'envoi des nouvelles propositions"
         },
         "description": "Modifier la fiche physique de chaque pièce : dimensions, murs, fenêtres, volets, radiateurs. Ce sont des estimations de bureau : les remplacer par la fiche constructeur quand elle est connue."
       }
     },
     "error": {
-      "fiche_invalide": "Fiche de pièce invalide (vérifier les unités, les volets, le vitrage, au moins un radiateur)."
+      "fiche_invalide": "Fiche de pièce invalide (vérifier les unités, les volets, le vitrage, au moins un radiateur).",
+      "habitudes_invalides": "Habitudes invalides : écrire par exemple « mer 13:00-19:00; sam,dim 11:00-14:00 » (jours : lun mar mer jeu ven sam dim, tous, semaine, weekend)."
+    }
+  },
+  "services": {
+    "appliquer_proposition": {
+      "name": "Appliquer une proposition",
+      "description": "Applique une proposition d'économie (règle la consigne de preset indiquée).",
+      "fields": {
+        "id": {
+          "name": "Identifiant",
+          "description": "Identifiant affiché dans le capteur des propositions."
+        }
+      }
+    },
+    "refuser_proposition": {
+      "name": "Refuser une proposition",
+      "description": "Refuse une proposition ; elle n'est pas reproposée avant 14 jours.",
+      "fields": {
+        "id": {
+          "name": "Identifiant",
+          "description": "Identifiant affiché dans le capteur des propositions."
+        }
+      }
+    },
+    "envoyer_propositions": {
+      "name": "Envoyer les propositions",
+      "description": "Recalcule les propositions sur les 7 derniers jours et les envoie.",
+      "fields": {
+        "seulement_nouvelles": {
+          "name": "Seulement les nouvelles",
+          "description": "Ne pas renvoyer les propositions déjà envoyées."
+        }
+      }
     }
   }
 }

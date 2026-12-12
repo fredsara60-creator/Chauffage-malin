@@ -37,13 +37,49 @@
           "room_specs": "Room sheets (dimensions, walls, windows, shutters, radiators)",
           "weather_anticipation": "Weather anticipation (simulation)",
           "weather_entity": "Weather forecast entity",
-          "weather_horizon_h": "Forecast horizon (hours)"
+          "weather_horizon_h": "Forecast horizon (hours)",
+          "usage": "Room habits (when each room is really used)",
+          "notify_service": "Notification service for proposals (e.g. notify.mobile_app_my_phone; empty = persistent notification)",
+          "notify_hour": "Daily time for new proposals"
         },
         "description": "Edit the physical sheet of each room: sizes, walls, windows, shutters, radiators. Values are desk estimates; replace them with manufacturer data when known."
       }
     },
     "error": {
-      "fiche_invalide": "Invalid room sheet (check units, shutters, glazing, at least one radiator)."
+      "fiche_invalide": "Invalid room sheet (check units, shutters, glazing, at least one radiator).",
+      "habitudes_invalides": "Invalid habits: use e.g. \"mer 13:00-19:00; sam,dim 11:00-14:00\" with French day names (lun mar mer jeu ven sam dim)."
+    }
+  },
+  "services": {
+    "appliquer_proposition": {
+      "name": "Apply a proposal",
+      "description": "Applies a saving proposal (sets the preset temperature it names).",
+      "fields": {
+        "id": {
+          "name": "Proposal id",
+          "description": "Id shown in the proposals sensor."
+        }
+      }
+    },
+    "refuser_proposition": {
+      "name": "Refuse a proposal",
+      "description": "Refuses a proposal; it is not proposed again for 14 days.",
+      "fields": {
+        "id": {
+          "name": "Proposal id",
+          "description": "Id shown in the proposals sensor."
+        }
+      }
+    },
+    "envoyer_propositions": {
+      "name": "Send proposals",
+      "description": "Recomputes proposals from the last 7 days and sends them.",
+      "fields": {
+        "seulement_nouvelles": {
+          "name": "Only new ones",
+          "description": "Skip proposals already sent."
+        }
+      }
     }
   }
 }

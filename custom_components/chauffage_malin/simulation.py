@@ -179,6 +179,8 @@ class SimDay:
     meteo_evitees: int = 0  # relances évitées seulement grâce à la météo
     meteo_evitees_s: float = 0.0
     meteo_avancees: int = 0  # relances justifiées seulement à cause du froid annoncé
+    solo: dict[str, int] = field(default_factory=dict)  # relances par une seule pièce (v0.1.8)
+    solo_s: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def load(cls, data: dict[str, Any] | None, date: str) -> SimDay:
@@ -197,6 +199,8 @@ class SimDay:
             meteo_evitees=int(data.get("meteo_evitees", 0)),
             meteo_evitees_s=float(data.get("meteo_evitees_s", 0.0)),
             meteo_avancees=int(data.get("meteo_avancees", 0)),
+            solo={k: int(v) for k, v in (data.get("solo") or {}).items()},
+            solo_s={k: float(v) for k, v in (data.get("solo_s") or {}).items()},
         )
 
 
@@ -224,6 +228,8 @@ class Simulator:
         self._run_water: float | None = None
         self.water: float | None = None
         self.restart_temp: float | None = None
+        self.demanding: list[str] = []  # pièces en demande au dernier tick
+        self._run_rooms: list[str] = []
 
     # -- jours ----------------------------------------------------------------
     def roll_day(self, date: str) -> None:
@@ -252,6 +258,7 @@ class Simulator:
         self.weather_reason = weather_reason
         self.water = water
         self.restart_temp = restart_temp
+        self.demanding = [r.cid for r in rooms if r.demanding]
         self.thresholds = {
             r.name: room_threshold(r.inertia, r.inertia_samples, weather_delta) for r in rooms
         }
@@ -282,6 +289,7 @@ class Simulator:
                 self._run_time = local_time
                 self._run_water = self.water
                 self._run_base = self.base_decision
+                self._run_rooms = list(self.demanding)
             return
         if self._run_start is None:
             return
@@ -294,6 +302,10 @@ class Simulator:
         if dur < MIN_RUN_S:
             return
         self.today.relances += 1
+        if len(self._run_rooms) == 1:
+            cid = self._run_rooms[0]
+            self.today.solo[cid] = self.today.solo.get(cid, 0) + 1
+            self.today.solo_s[cid] = round(self.today.solo_s.get(cid, 0.0) + dur, 1)
         code = decision.code if decision else None
         if code in AVOIDABLE_CODES:
             self.today.evitables += 1
@@ -329,6 +341,13 @@ class Simulator:
             }
         )
         self.events = self.events[-MAX_EVENTS:]
+
+    def solo_7j(self, cid: str) -> tuple[int, float]:
+        """Relances déclenchées par cette pièce seule sur 7 jours (nombre, secondes)."""
+        jours = [*self.history[-6:], asdict(self.today)]
+        n = sum(int((d.get("solo") or {}).get(cid, 0)) for d in jours)
+        s = sum(float((d.get("solo_s") or {}).get(cid, 0.0)) for d in jours)
+        return n, s
 
     # -- sauvegarde -----------------------------------------------------------
     def to_dict(self) -> dict[str, Any]:

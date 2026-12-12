@@ -1,7 +1,7 @@
 """Constantes de Chauffage Malin."""
 
 DOMAIN = "chauffage_malin"
-VERSION = "0.1.7"
+VERSION = "0.1.8"
 
 CONF_CLIMATES = "climates"
 CONF_BURNER = "burner_entity"
@@ -14,6 +14,9 @@ CONF_ROOM_SPECS = "room_specs"
 CONF_WEATHER = "weather_entity"
 CONF_WEATHER_ON = "weather_anticipation"
 CONF_WEATHER_HORIZON = "weather_horizon_h"
+CONF_USAGE = "usage"
+CONF_NOTIFY = "notify_service"
+CONF_NOTIFY_HOUR = "notify_hour"
 
 DEFAULT_CLIMATES = [
     "climate.salon",
@@ -34,6 +37,16 @@ DEFAULT_WEATHER = "weather.forecast_maison"
 DEFAULT_WEATHER_ON = True
 DEFAULT_WEATHER_HORIZON = 12
 WEATHER_REFRESH_S = 30 * 60
+DEFAULT_NOTIFY = ""
+DEFAULT_NOTIFY_HOUR = 18
+PROPOSALS_REFRESH_S = 6 * 3600
+PROPOSALS_DAYS = 7
+MAX_NOTIFIED = 5
+ACTION_OK = "CHAUFFAGE_MALIN_OK|"
+ACTION_NO = "CHAUFFAGE_MALIN_NO|"
+SERVICE_APPLY = "appliquer_proposition"
+SERVICE_REFUSE = "refuser_proposition"
+SERVICE_SEND = "envoyer_propositions"
 
 TICK_SECONDS = 60
 SAVE_DELAY_S = 600

@@ -11,6 +11,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .rooms import DEFAULT_ROOMS, RoomSpec
+from .usage import DEFAULT_USAGE, validate as validate_usage
 from .const import (
     CONF_BOILER_SWITCH,
     CONF_BURNER,
@@ -23,6 +24,11 @@ from .const import (
     CONF_WEATHER,
     CONF_WEATHER_HORIZON,
     CONF_WEATHER_ON,
+    CONF_NOTIFY,
+    CONF_NOTIFY_HOUR,
+    CONF_USAGE,
+    DEFAULT_NOTIFY,
+    DEFAULT_NOTIFY_HOUR,
     DEFAULT_BOILER_SWITCH,
     DEFAULT_BURNER,
     DEFAULT_CLIMATES,
@@ -41,8 +47,22 @@ def _schema(defaults: dict[str, Any], with_rooms: bool = False) -> vol.Schema:
     fields: dict[Any, Any] = (
         {
             vol.Optional(
+                CONF_USAGE, default=defaults.get(CONF_USAGE) or DEFAULT_USAGE
+            ): selector.ObjectSelector(),
+            vol.Optional(
+                CONF_NOTIFY, default=defaults.get(CONF_NOTIFY, DEFAULT_NOTIFY)
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_NOTIFY_HOUR, default=defaults.get(CONF_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR)
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=6, max=22, step=1, unit_of_measurement="h",
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
+            vol.Optional(
                 CONF_ROOM_SPECS, default=defaults.get(CONF_ROOM_SPECS) or DEFAULT_ROOMS
-            ): selector.ObjectSelector()
+            ): selector.ObjectSelector(),
         }
         if with_rooms
         else {}
@@ -131,7 +151,11 @@ class ChauffageMalinOptionsFlow(OptionsFlow):
                     RoomSpec.from_dict(data)
             except (TypeError, ValueError, KeyError, AttributeError):
                 errors[CONF_ROOM_SPECS] = "fiche_invalide"
-            else:
+            try:
+                validate_usage(user_input.get(CONF_USAGE))
+            except (TypeError, ValueError, IndexError, AttributeError):
+                errors[CONF_USAGE] = "habitudes_invalides"
+            if not errors:
                 return self.async_create_entry(data=user_input)
         current = {**self.config_entry.data, **self.config_entry.options}
         if user_input is not None:

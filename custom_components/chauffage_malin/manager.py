@@ -15,7 +15,9 @@ from homeassistant.const import STATE_ON, STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
+    async_track_time_change,
     async_track_time_interval,
 )
 from homeassistant.helpers.storage import Store
@@ -33,6 +35,12 @@ from .const import (
     CONF_WEATHER,
     CONF_WEATHER_HORIZON,
     CONF_WEATHER_ON,
+    CONF_NOTIFY,
+    CONF_NOTIFY_HOUR,
+    CONF_USAGE,
+    DEFAULT_NOTIFY,
+    DEFAULT_NOTIFY_HOUR,
+    PROPOSALS_REFRESH_S,
     DEFAULT_LEARNING_DAYS,
     DEFAULT_KNOB,
     DEFAULT_LITRES_PER_HOUR,
@@ -47,10 +55,12 @@ from .const import (
     TICK_SECONDS,
     WEATHER_REFRESH_S,
 )
+from .conseiller import Conseiller
 from .learner import BoilerLearner, RoomLearner, WaterLearner, condition_key
 from .planning import next_comfort
 from .rooms import EAU_PAR_DEFAUT, RoomSpec, load_specs
 from .simulation import STARTUP_GRACE_S, RoomView, SimDay, Simulator
+from .usage import load_usage
 from .weather import Outlook, advice, summarize, threshold_adjust
 
 _LOGGER = logging.getLogger(__name__)
@@ -97,6 +107,10 @@ class ChauffageMalinManager:
         )
         self.outlook: Outlook = Outlook()
         self.weather_error: str | None = None
+        self.usage = load_usage(config.get(CONF_USAGE))
+        self.notify_service: str = str(config.get(CONF_NOTIFY, DEFAULT_NOTIFY) or "")
+        self.notify_hour: int = int(config.get(CONF_NOTIFY_HOUR, DEFAULT_NOTIFY_HOUR))
+        self.conseiller = Conseiller(self, None)
 
     # -- cycle de vie ------------------------------------------------------
     async def async_start(self) -> None:
@@ -112,6 +126,7 @@ class ChauffageMalinManager:
             self.boiler.roll_day(today)
         self.water_learner = WaterLearner.from_dict(data.get("water"))
         self.sim = Simulator.from_dict(data.get("simulation"), today)
+        self.conseiller = Conseiller(self, data.get("conseiller"))
         self.started_at = dt_util.utcnow().timestamp()
         self.water_learner.roll_day(today)
         if self.water:
@@ -137,10 +152,42 @@ class ChauffageMalinManager:
                 )
             )
             self.hass.async_create_task(self.async_refresh_weather())
+        # Propositions d'économies (v0.1.8)
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._proposals_tick, timedelta(seconds=PROPOSALS_REFRESH_S)
+            )
+        )
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._daily_proposals, hour=self.notify_hour, minute=0, second=0
+            )
+        )
+        self._unsubs.append(
+            self.hass.bus.async_listen(
+                "mobile_app_notification_action", self.conseiller.action_mobile
+            )
+        )
+        self._unsubs.append(async_call_later(self.hass, 120, self._proposals_tick))
         self._schedule_save()
         _LOGGER.info(
             "Chauffage Malin démarré en mode observation (%d pièces)", len(self.rooms)
         )
+
+    @callback
+    def _proposals_tick(self, _now: Any = None) -> None:
+        self.hass.async_create_task(self.conseiller.async_rafraichir())
+
+    @callback
+    def _daily_proposals(self, _now: Any = None) -> None:
+        async def _run() -> None:
+            await self.conseiller.async_rafraichir()
+            await self.conseiller.async_envoyer(seulement_nouvelles=True)
+
+        self.hass.async_create_task(_run())
+
+    def save_soon(self) -> None:
+        self._schedule_save()
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
@@ -437,6 +484,7 @@ class ChauffageMalinManager:
             "boiler": self.boiler.to_dict() if self.boiler else None,
             "water": self.water_learner.to_dict(),
             "simulation": self.sim.to_dict(),
+            "conseiller": self.conseiller.to_dict(),
         }
 
     # -- valeurs exposées --------------------------------------------------

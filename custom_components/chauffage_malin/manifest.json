@@ -1,13 +1,18 @@
 {
   "domain": "chauffage_malin",
   "name": "Chauffage Malin",
+  "after_dependencies": [
+    "recorder",
+    "mobile_app"
+  ],
   "codeowners": [],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/jmcollin78/versatile_thermostat",
+  "documentation": "https://github.com/fredsara60-creator/Chauffage-malin",
   "integration_type": "service",
   "iot_class": "calculated",
+  "issue_tracker": "https://github.com/fredsara60-creator/Chauffage-malin/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.7"
+  "version": "0.1.8"
 }
